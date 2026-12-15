@@ -629,6 +629,16 @@ class Session:
             # A replacement may have started while the old backend was closing.
             if notify and self.live is None:
                 detail = {"error": "live session closed"} if disconnected else {}
+                if disconnected and agent.backend.name.startswith("qwen:"):
+                    reason = getattr(agent.backend, "failure", "")
+                    messages = {
+                        "Qwen rejected the API key or its permissions": "千问鉴权失败，请检查密钥和实时模型权限。",
+                        "Qwen rate limit or quota exceeded": "千问已限流或额度不足，请核对用量后再试。",
+                        "Qwen Live disconnected": "千问网络连接中断，请检查网络后重新打开 Live。",
+                        "Qwen Live protocol error": "千问返回了无法解析的实时消息，请重新打开 Live。",
+                    }
+                    detail = {"error": messages.get(reason, "千问未接受实时请求，请重新打开 Live。")}
+                    print("Qwen Live stopped:", detail["error"], flush=True)
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
     async def ax_query(self):

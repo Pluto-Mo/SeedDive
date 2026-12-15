@@ -345,3 +345,66 @@ def test_handshake_cancel_closes_websocket(socket):
         assert socket.closed == 1 and not b.first_audio.is_set()
 
     asyncio.run(run(), debug=True)
+
+
+def test_fresh_speech_retires_prior_call_and_keeps_session(socket):
+    async def run():
+        handshake(socket)
+        s = Session(config())
+        s.emit = AsyncMock()
+        await s.live_start()
+        agent = s.live
+        pending, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def slow_act(lines):
+            pending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        agent.tool_act = slow_act
+        try:
+            socket.push("response.created", response={"id":"r1"})
+            socket.push("response.function_call_arguments.done", response_id="r1", name="act",
+                        call_id="first", arguments='{"lines":["click @t1"]}')
+            socket.push("response.done", response={"id":"r1","status":"completed"})
+            await asyncio.wait_for(pending.wait(), 2)
+            socket.push("input_audio_buffer.speech_started")
+            await asyncio.wait_for(cancelled.wait(), 2)
+            await agent.backend.send_tool_result("first", "act", {"ok": True})
+            socket.push("error", error={"message":"Unknown function call id: first"})
+            socket.push("input_audio_buffer.speech_stopped")
+            socket.push("response.function_call_arguments.done", response_id="r1", name="say",
+                        call_id="late", arguments='{"text":"stale"}')
+            socket.push("response.created", response={"id":"r2"})
+            socket.push("response.function_call_arguments.done", response_id="r2", name="say",
+                        call_id="second", arguments='{"text":"ok"}')
+            socket.push("response.done", response={"id":"r2","status":"completed"})
+            await until(lambda: socket.sent[-1]["type"]=="response.create")
+            assert [m["item"]["call_id"] for m in socket.sent if "item" in m] == ["second"]
+            assert s.live is agent and agent.metrics.interrupts == 1
+            assert not any(c.kwargs.get("text") == "stale" for c in s.emit.await_args_list)
+        finally:
+            await s.close()
+    asyncio.run(run(), debug=True)
+
+
+def test_reply_batch_waits_for_last_call_and_response_done(socket):
+    async def run():
+        handshake(socket)
+        s = Session(config())
+        s.emit = AsyncMock()
+        await s.live_start()
+        try:
+            socket.push("response.created",response={"id":"r3"})
+            for key in ("a","b"):
+                socket.push("response.function_call_arguments.done",name="say",call_id=key,arguments='{"text":"ok"}')
+                await until(lambda: len(s.live.metrics.tool_calls) == (1 if key=="a" else 2))
+                assert not any(m["type"] == "response.create" for m in socket.sent)
+            socket.push("response.done",response={"id":"r3","status":"completed"})
+            await until(lambda: socket.sent[-1]["type"]=="response.create")
+            assert [m.get("item",{}).get("call_id") for m in socket.sent[1:]] == ["a","b",None]
+        finally:
+            await s.close()
+    asyncio.run(run())

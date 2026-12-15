@@ -322,6 +322,17 @@ class LiveAgent:
         elif ev.kind == "interrupted":
             self.metrics.interrupts += 1
             self.agent_text = ""
+            if getattr(self.backend, "cancel_on_interrupt", False):
+                # The provider has invalidated this turn. Do not carry a
+                # coordinate, pending approval or delegated job past it.
+                self.refs.clear()
+                pending = list(self.tasks)
+                job = self._delegated_job
+                self.cancel_tools()
+                if job is not None and job is s.job and not job.done():
+                    await s.stop(notify=False)
+                    await s.label("Listening")
+                await asyncio.gather(*pending, return_exceptions=True)
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
             if self.agent_text.strip():

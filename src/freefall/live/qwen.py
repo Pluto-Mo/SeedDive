@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import ssl
 import urllib.request
 from io import BytesIO
@@ -26,6 +27,7 @@ from .base import LiveEvent, resample_pcm16
 from .openai import usage_from
 
 DEFAULT_MODEL = "qwen3.8-omni-flash-realtime"
+log = logging.getLogger(__name__)
 # 190 KB before Base64, below the 256 KB encoded-image ceiling.
 MAX_JPEG = 190_000
 
@@ -83,6 +85,7 @@ class QwenOmniBackend:
     audio_rate = 16_000
     prefers_crops = False
     guard_retries = True
+    cancel_on_interrupt = True
     # Qwen accepts function outputs, not OpenAI-style unsolicited user messages.
     wait_for_delegate = True
 
@@ -102,6 +105,12 @@ class QwenOmniBackend:
         self.reconnects = 0
         self._calls: set[str] = set()
         self._seen: set[str] = set()
+        self._outputs: list[dict] = []
+        self._speaking = False
+        self._responding = False
+        self._response_id = None
+        self._retired: set[str] = set()
+        self.failure = ""
 
     def url(self) -> str:
         return f"wss://{self.host}/api-ws/v1/realtime?" + urlencode({"model": self.model})
@@ -136,7 +145,10 @@ class QwenOmniBackend:
         if self._ws is not None:
             raise ProviderError("Qwen Live already connected")
         self.first_audio.clear()
-        self._calls.clear()
+        self._discard_turn()
+        self._speaking = False
+        self._retired.clear()
+        self.failure = ""
         self._seen.clear()
         try:
             async with asyncio.timeout(18):
@@ -202,29 +214,68 @@ class QwenOmniBackend:
     async def send_text(self, text: str) -> None:
         raise ProviderError("Qwen Live requires audio input or a function result")
 
+    def _discard_turn(self) -> None:
+        if self._response_id:
+            self._retired.add(self._response_id)
+        self._response_id = None
+        self._calls.clear()
+        self._outputs.clear()
+        self._responding = False
+
+    async def _finish_calls(self) -> None:
+        # A response can contain several calls. A quick AX lookup may even
+        # finish before the next call has arrived. Resume the model once.
+        if not self._outputs or self._calls or self._speaking or self._responding:
+            return
+        async with self._lock:
+            if not self._ws or not self._outputs or self._calls or self._speaking or self._responding:
+                return
+            try:
+                while self._outputs:
+                    payload = self._outputs.pop(0)
+                    await self._ws.send(json.dumps(payload, ensure_ascii=False))
+                if not self._speaking and not self._responding:
+                    await self._ws.send(json.dumps({"type": "response.create"}))
+            except Exception as exc:
+                await self.close()
+                raise ProviderError(f"Qwen tool reply failed ({type(exc).__name__})") from None
+
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         if call_id not in self._calls:
             return
         self._calls.remove(call_id)
         item = {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result, ensure_ascii=False)}
-        events = [{"type": "conversation.item.create", "item": item}]
-        if not self._calls:
-            events.append({"type": "response.create"})
-        await self._send(*events)
+        self._outputs.append({"type": "conversation.item.create", "item": item})
+        await self._finish_calls()
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         try:
             while self._ws is not None:
                 ev = await self._read()
                 kind = ev["type"]
+                rid = ev.get("response_id") or (ev.get("response") or {}).get("id")
+                if rid and rid in self._retired and kind.startswith("response."):
+                    continue
                 if kind == "input_audio_buffer.speech_started":
+                    # Qwen invalidates outstanding function IDs when the user
+                    # starts speaking again, even after response.done.
+                    pending = bool(self._calls or self._outputs or self._responding)
+                    self._speaking = True
+                    self._discard_turn()
+                    if pending:
+                        yield LiveEvent("interrupted")
                     yield LiveEvent("activity", active=True)
                 elif kind == "input_audio_buffer.speech_stopped":
+                    self._speaking = False
                     yield LiveEvent("activity", active=False)
                 elif kind == "input_audio_buffer.committed":
                     # The audio and image buffers commit together. Don't put
                     # an image into the next turn before that turn has audio.
                     self.first_audio.clear()
+                    self._speaking = False
+                elif kind == "response.created":
+                    self._response_id = rid
+                    self._responding = True
                 elif kind == "conversation.item.input_audio_transcription.delta":
                     yield LiveEvent("transcript_in", text=ev.get("text", "") + ev.get("stash", ""), replace=True)
                 elif kind == "conversation.item.input_audio_transcription.completed":
@@ -244,6 +295,8 @@ class QwenOmniBackend:
                     if data:
                         yield LiveEvent("audio_out", audio=data)
                 elif kind == "response.function_call_arguments.done":
+                    if self._speaking:
+                        continue
                     call_id, name = ev["call_id"], ev["name"]
                     if not isinstance(call_id, str) or not call_id or not isinstance(name, str) or not name:
                         raise ValueError("invalid function call")
@@ -261,13 +314,17 @@ class QwenOmniBackend:
                     yield LiveEvent("tool_call", call_id=call_id, name=name, args=args)
                 elif kind == "response.done":
                     response = ev["response"]
+                    self._responding = False
                     status = response.get("status")
                     if status in ("cancelled", "canceled"):
-                        self._calls.clear()
+                        self._discard_turn()
                         yield LiveEvent("interrupted")
                     elif status in ("failed", "incomplete"):
-                        self._calls.clear()
+                        self._discard_turn()
+                        yield LiveEvent("interrupted")
                         yield LiveEvent("error", text="Qwen response was not completed")
+                    else:
+                        await self._finish_calls()
                     usage = response.get("usage")
                     if usage:
                         yield LiveEvent("usage", usage=usage_from({
@@ -278,11 +335,23 @@ class QwenOmniBackend:
                         }))
                     yield LiveEvent("turn_complete")
                 elif kind == "error":
+                    # Audio can reach the service before speech_started reaches
+                    # us. This rejection applies only to a late function reply.
+                    err = ev.get("error") or {}
+                    message = str(err.get("message", "")).lower() if isinstance(err, dict) else ""
+                    if message.startswith("unknown function call id"):
+                        log.warning("Qwen Live: ignored expired function reply after interruption")
+                        continue
+                    self.failure = _error(ev)
                     yield LiveEvent("error", text=_error(ev))
                     break
-        except ConnectionClosed:
+        except ConnectionClosed as exc:
+            self.failure = "Qwen Live disconnected"
+            log.warning("Qwen Live: transport closed code=%s", exc.rcvd.code if exc.rcvd else "no_status")
             yield LiveEvent("error", text="Qwen Live disconnected")
         except Exception as exc:
+            self.failure = "Qwen Live protocol error"
+            log.warning("Qwen Live: protocol error (%s)", type(exc).__name__)
             yield LiveEvent("error", text=f"Qwen Live protocol error ({type(exc).__name__})")
         finally:
             await self.close()
@@ -291,7 +360,7 @@ class QwenOmniBackend:
     async def close(self) -> None:
         ws, self._ws = self._ws, None
         self.first_audio.clear()
-        self._calls.clear()
+        self._discard_turn()
         if ws is not None:
             try:
                 await ws.close()
