@@ -421,7 +421,9 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "stale_target", via: "none")
         }
         let t = clock.now()
-        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
+        // WebKit can accept AXSelectedText without editing the field.
+        // The verified selection spans the whole value. Write it once.
+        guard let attribute = [kAXValueAttribute, kAXSelectedTextAttribute].first(where: field.isSettable),
               field.set(attribute, text),
               waitForAXInsert(text, before: value, field: field, requireCountIncrease: false, replacingAll: true) != nil else {
             return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
