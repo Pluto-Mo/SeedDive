@@ -140,14 +140,28 @@ public final class MicStreamer {
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
-    public func start() throws {
+    public func start(voiceProcessing: Bool = false) throws {
         guard !running else { return }
         let input = engine.inputNode
+        if input.isVoiceProcessingEnabled != voiceProcessing {
+            // Some audio devices don't support voice processing. Preserve the
+            // ability to use a headset rather than refusing to open the mic.
+            try? input.setVoiceProcessingEnabled(voiceProcessing)
+        }
         let fmt = input.outputFormat(forBus: 0)
-        converter = PCMConverter(from: fmt)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0, let conversion = PCMConverter(from: fmt) else {
+            throw NSError(domain: "Freefall.Audio", code: 1)
+        }
+        converter = conversion
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
-        running = true
+        do {
+            try engine.start()
+            running = true
+        } catch {
+            input.removeTap(onBus: 0)
+            converter = nil
+            throw error
+        }
     }
 
     public func stop() {

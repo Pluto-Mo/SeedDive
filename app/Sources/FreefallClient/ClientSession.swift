@@ -516,7 +516,13 @@ public final class ClientSession {
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true {
+                    // Stop queued input and system narration before receiving
+                    // a transcript. Never close the microphone on barge-in.
+                    voice.flush()
+                    stopSpeaking()
+                    halt(nack: nil)
+                }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }

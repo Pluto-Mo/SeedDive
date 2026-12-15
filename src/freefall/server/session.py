@@ -480,6 +480,10 @@ class Session:
             b = self.brain(provider, decider, planning=True)
             if voice is not None:
                 b.voice = voice
+                b.voice_generation = voice.generation
+                sink = b.executor
+                sink.voice = voice
+                sink.voice_generation = voice.generation
                 if voice.history:
                     b.hints.append("Earlier voice turns for reference only. Never repeat previous actions.\n" +
                                    json.dumps(list(voice.history), ensure_ascii=False))

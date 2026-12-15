@@ -128,6 +128,9 @@ class WireSink(Executor):
 
     async def execute(self, cmd, frame):
         s = self.s
+        # A slow model or confirmation can finish after a voice correction.
+        if hasattr(self, "voice") and not self.voice._current(self.voice_generation):
+            return ExecResult(cmd, error="interrupted")
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:

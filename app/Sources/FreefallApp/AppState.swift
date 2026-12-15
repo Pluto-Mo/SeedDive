@@ -603,7 +603,8 @@ final class AppState: ObservableObject {
             self.audioSeq &+= 1
             self.session?.sendAudio(c, seq: self.audioSeq)
         }
-        do { try mic.start() } catch {
+        do { try mic.start(voiceProcessing: usesArk) } catch {
+            if usesArk { liveDetail = "无法启动麦克风，请检查录音授权和输入设备。" }
             overlay.model.showError("Microphone unavailable")
             return
         }

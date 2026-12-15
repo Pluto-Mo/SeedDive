@@ -216,6 +216,28 @@ final class FakeSink: PCMSink {
         #expect(fake.spoken.isEmpty)
     }
 
+    @MainActor @Test func arkBargeInCancelsSpeechAndQueuedInputWithoutEndingVoice() {
+        let s = ClientSession(config: SessionConfig())
+        let speech = FakeSpeech()
+        s.speaker = speech
+        s.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true, "provider": .string("ark:" + Doubao.model)]))
+        s.handle(sayEnvelope("正在朗读上一条回复"))
+        #expect(speech.spoken == ["正在朗读上一条回复"])
+        s.handle(Envelope(type: EventType.commands, ts: 0, data: ["cmds": [
+            ["cmd_id":"c1", "line":"wait 3000", "mode":"dry-run", "seq":1],
+            ["cmd_id":"c2", "line":"type \"late\"", "mode":"dry-run", "seq":1]
+        ]]))
+        #expect(s.busy && s.queue.count == 1)
+        s.handle(Envelope(type: EventType.liveActivity, ts: 0.12, data: [
+            "who": "user", "active": true, "interrupted": true
+        ]))
+        #expect(speech.stops == 1 && !s.busy && s.queue.isEmpty && s.inFlight == nil)
+        #expect(s.live?.on == true && !s.stopped)
+        s.handle(sayEnvelope("新回复"))
+        #expect(speech.spoken.last == "新回复")
+        s.close()
+    }
+
     @MainActor @Test func qwenChecksTheBrainBeforeSharing() {
         var cfg = SessionConfig()
         cfg.requiredPlannerVendor = "bailian"
