@@ -90,15 +90,19 @@ If needed, respond using just say. Never return secrets. For guide mode never ac
             return
         self.lines = text
 
-    def same_observation(self, frame, table, mode):
+    def same_surface(self, frame, mode):
+        """Content may change after input, but the capture mapping must stay fixed."""
         old = self.frame
-        if (frame is None or self.mode != mode or self._source is not table
-                or (frame.width, frame.height, frame.jpeg, frame.display) != (old.width, old.height, old.jpeg, old.display)
-                or any(old.meta.get(k) != frame.meta.get(k) for k in ("display", "region", "scale", "windows", "crop"))):
+        return (frame is not None and self.mode == mode
+                and (frame.width, frame.height, frame.display) == (old.width, old.height, old.display)
+                and all(old.meta.get(k) == frame.meta.get(k) for k in ("display", "region", "scale", "windows", "crop")))
+
+    def same_observation(self, frame, table, mode):
+        if not self.same_surface(frame, mode) or self._source is not table or self.frame.jpeg != frame.jpeg:
             return False
         if table is None:
             return True
-        return (self.table.frame_seq == old.seq and table.frame_seq == frame.seq
+        return (self.table.frame_seq == self.frame.seq and table.frame_seq == frame.seq
                 and table.fits(frame.width, frame.height)
                 and self.table.table == table.table and self.table.elements == table.elements
                 and self.table.truncated == table.truncated)

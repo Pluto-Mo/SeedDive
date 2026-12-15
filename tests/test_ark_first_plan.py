@@ -597,3 +597,48 @@ def test_failed_client_ack_cannot_be_described_as_a_successful_preview(monkeypat
         finally:
             await s.close()
     asyncio.run(run())
+
+
+def test_after_stop_even_same_tick_audio_waits_for_a_newer_frame(cfg, monkeypatch):
+    async def run():
+        s = opened(cfg)
+        monkeypatch.setattr(s.clock, "now", lambda: 1.0)
+        try:
+            s.ring.push(picture(1.0))
+            await s.stop(notify=False)
+            waiting = asyncio.create_task(s.fresh())
+            await asyncio.sleep(0)
+            assert not waiting.done()
+            s.ring.push(picture(.98))  # even a newer sequence can't move backwards in time
+            await asyncio.sleep(.03)
+            assert not waiting.done()
+            s.ring.push(picture(1.0))
+            await asyncio.wait_for(waiting, 1)
+            assert s.fresh_after is None
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("error, hint", [
+    ("selection_unverified", "选中"), ("replacement_unverified", "替换"),
+    ("off_target_app", "共享应用"), ("observation_changed", "画面"),
+])
+def test_failed_input_displays_only_the_safe_reason(monkeypatch, cfg, error, hint):
+    async def run():
+        s = opened(cfg)
+        s.mode = "background"
+        s.modes.add(s.mode)
+        async def stream(*args, **kwargs):
+            yield 'type "test"\n'
+        monkeypatch.setattr(ark.ArkProvider, "stream", stream)
+        s.request = AsyncMock(return_value={"ok": False, "error": error + ": " + FAKE})
+        try:
+            await s.start("输入测试内容", from_app=True)
+            await s.job
+            errors = [c.kwargs for c in s.emit.await_args_list if c.args == ("error",)]
+            assert len(errors) == 1 and errors[0]["code"] == error
+            assert hint in errors[0]["message"] and FAKE not in str(errors)
+        finally:
+            await s.close()
+    asyncio.run(run())

@@ -21,7 +21,7 @@ from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from ..commands import (
     GUIDE_VERBS, MAX_LABEL_CHARS, MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, element_name,
-    parse_line, quote,
+    element_role, parse_line, quote,
 )
 from ..decide import base as dq
 from ..decide.base import Decider
@@ -157,6 +157,13 @@ class Brain:
         self.provider = provider
         self.first_plan = None  # optional plan produced with the initial utterance
         self._prepared = None
+        self._ark_view = None
+        self._approval_view = None
+        # Per-request only. Keep the latest value for each stable AX identity.
+        self._ark_acknowledged = {}
+        self._ark_written_seq = {}
+        self._ark_field = None
+        self._ark_selected_all = False
         self.ark_user = False
         self.preview_steps: list[str] = []
         self.preview_summary = ""
@@ -366,7 +373,8 @@ class Brain:
             self._task_cmd(cmd)
         elif cmd.verb == "say":
             self.print(f'say: "{cmd.args["text"]}"')
-            self.said.append(cmd.args["text"])
+            if not self.ark_user:
+                self.said.append(cmd.args["text"])
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
         elif cmd.verb == "done":
@@ -375,7 +383,11 @@ class Brain:
         if assessment is None:
             context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context))
-        verdict: Verdict = await self.gate.finalize(cmd, await assessment)
+        pending = await assessment
+        # finalize() changes "confirm" into "allow" after approval. Retain
+        # the exact observation that the user was asked to approve.
+        self._approval_view = self._ark_view if pending.action == "confirm" else None
+        verdict: Verdict = await self.gate.finalize(cmd, pending)
         timing.extra["verdict"] = verdict.action
         if verdict.risk is not None:
             timing.extra["risk"] = round(verdict.risk, 3)
@@ -396,8 +408,38 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             self._finish_timing(timing)
             return
+        # A client acknowledgement proves the input was posted. A whole-field
+        # replacement also needs a new AX read before submitting the form.
+        writing = self._ark_action_key(cmd) if cmd.verb in ("type", "el_type") else None
+        before_seq = self.ring.newest().seq if writing else None
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
+        if self.ark_user and res.error == "observation_changed":
+            timing.extra["error"] = res.error
+            self._finish_timing(timing)
+            return
+        if self.ark_user and not res.error:
+            if cmd.verb == "say":
+                self.said.append(cmd.args["text"])
+            if not self.cfg.dry_run and not self.cfg.guide:
+                if key := writing or self._ark_action_key(cmd):
+                    self._ark_acknowledged[key[:-1]] = key[-1]
+                if writing:
+                    self._ark_written_seq[writing[:-1]] = before_seq
+                if writing and self._ark_replacing(writing):
+                    self._last_dispatch_t = timing.dispatched_t
+                    if not await self._ark_readback(writing, before_seq, frame):
+                        if self.ark_current and not self.ark_current():
+                            raise asyncio.CancelledError
+                        message = "未能确认输入框内容已正确替换，已停止操作。请核对输入框后再试。"
+                        self.killswitch.trigger(message)
+                        self._done_summary = None
+                        timing.extra["error"] = "replacement_unverified"
+                        self._finish_timing(timing)
+                        if session := getattr(self.executor, "s", None):
+                            await session.emit("say", text=message)
+                        return
+                self._ark_track_focus(cmd)
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
             if self.ark_user and self.cfg.dry_run and not res.error:
@@ -537,12 +579,119 @@ class Brain:
 
     # ------------------------------------------------------------------- turn
     def first_observation_valid(self) -> bool:
-        if self._prepared is None:
+        view = self._approval_view or self._prepared
+        if view is None:
             return True
         frame = self.ring.newest()
         table = self.elements.latest if self.elements is not None else None
         return bool(frame and self.clock.now() - frame.t <= 4
-                    and self._prepared.same_observation(frame, table, self.ark_mode))
+                    and view.same_observation(frame, table, self.ark_mode))
+
+    def refresh_after_input(self) -> bool:
+        """Only an acknowledged mutation can invalidate the rest of the
+        cached batch benignly. Never reuse a stale approval or mapping."""
+        if (not self._prepared or not self._turn_mutated or self._approval_view
+                or self.cfg.dry_run or self.cfg.guide or not self.ark_current or not self.ark_current()
+                or self.killswitch.stopped or self.interrupted.is_set()):
+            return False
+        frame = self.ring.newest()
+        return (frame is not None and self.clock.now() - frame.t <= 4
+                and self._prepared.same_surface(frame, self.ark_mode))
+
+    def _ark_control(self, cmd):
+        """Resolve only unique AX controls. A bare type follows a known field,
+        or the only visible field. Return aliases a single submit button."""
+        if self.table is None:
+            return None
+        rows = list(self.table.elements.values())
+        fields = [e for e in rows if element_role(e) in ("textfield", "searchfield", "textarea")]
+        el = cmd.args.get("element")
+        if cmd.verb == "type":
+            candidates = [e for e in fields if e.get("id") == self._ark_field] if self._ark_field else fields
+            el = candidates[0] if len(candidates) == 1 else None
+        elif cmd.verb == "click" and cmd.args["button"] == "left" and cmd.args["count"] == 1:
+            x, y = cmd.args["x"], cmd.args["y"]
+            hits = [e for e in rows if element_role(e) in ("button", "textfield", "searchfield", "textarea")
+                    and e["x"] <= x < e["x"] + e["w"] and e["y"] <= y < e["y"] + e["h"]]
+            el = hits[0] if len(hits) == 1 else None
+        elif cmd.verb == "press" and cmd.args["keys"] == ["return"] and len(fields) == 1:
+            buttons = [e for e in rows if self._ark_submit(e)]
+            el = buttons[0] if len(buttons) == 1 and element_role(fields[0]) != "textarea" else None
+        if not el or not el.get("id") or sum(e.get("id") == el["id"] for e in rows) != 1:
+            return None
+        return el
+
+    @staticmethod
+    def _ark_submit(el):
+        return (element_role(el) == "button"
+                and element_name(el).casefold() in {"search", "submit", "搜索", "查询", "提交"})
+
+    def _ark_track_focus(self, cmd):
+        if cmd.verb in {"el_focus", "el_type", "el_press", "click"}:
+            el = self._ark_control(cmd)
+            self._ark_field = el["id"] if el and element_role(el) in ("textfield", "searchfield", "textarea") else None
+        elif cmd.verb in {"open", "double", "drag"} or (cmd.verb == "press" and "tab" in cmd.args["keys"]):
+            self._ark_field = None
+        if cmd.verb in MUTATING:
+            self._ark_selected_all = cmd.verb == "press" and set(cmd.args["keys"]) in ({"cmd", "a"}, {"control", "a"})
+
+    def _ark_replacing(self, key):
+        # A partial edit in a document need not equal its whole contents.
+        return self._ark_selected_all or (key[2] != "textarea" and bool(re.search(
+            r"替换(?:为|成)|改为|改成|换成|清空.{0,12}输入|\breplace\b", self.task, re.I)))
+
+    async def _ark_readback(self, key, before_seq, frame):
+        """A change notification can precede the input acknowledgement;
+        wait for the matching control, never for an arbitrary changed pixel."""
+        expected = " ".join(key[-1].split())
+        seq = before_seq + 1
+        end = time.monotonic() + self.cfg.app_response_timeout_s
+        while (remaining := end - time.monotonic()) > 0:
+            table = await self.elements.wait_for(seq, frame.width, frame.height, remaining)
+            if not table or table.frame_seq < seq or not self.ark_current():
+                return False
+            fields = [e for e in table.elements.values() if e.get("id") == key[1] and element_role(e) == key[2]]
+            if len(fields) != 1:
+                return False
+            value = fields[0].get("value", "")
+            if value == expected:
+                return True
+            # Selection and value notifications can arrive separately. Only
+            # the exact requested value allows a following submission.
+            seq = table.frame_seq + 1
+        return False
+
+    def _ark_form_value(self, field):
+        key = "type", field.get("id"), element_role(field)
+        if self.table.frame_seq <= self._ark_written_seq.get(key, -1):
+            return self._ark_acknowledged[key]
+        return field.get("value") or self._ark_acknowledged.get(key)
+
+    def _ark_action_key(self, cmd):
+        """Stable field + text or button + form values within one Ark task."""
+        if (not self.ark_user or self.cfg.dry_run or self.cfg.guide
+                or cmd.verb not in {"el_type", "type", "el_press", "click", "press"}):
+            return None
+        el = self._ark_control(cmd)
+        if el is None:
+            return None
+        # "再点击一次" usually sequences one click after typing. Repetition
+        # must be explicit and apply to this action rather than another step.
+        repeats = r"重复|连续|双击|多次|(?:[两二三四五六七八九]|[2-9]|[1-9]\d+)\s*(?:次|遍|下)|\b(?:repeat|twice|[2-9] times)\b"
+        parts = re.split(r"[，。；,;]|然后|接着|[并再](?=点击|按下|输入)|\bthen\b", self.task, flags=re.I)
+        repeat_parts = [part for part in parts if re.search(repeats, part, re.I)
+                        and not re.search(r"不要|禁止|请勿|不许|别再|\b(?:never|do not|don't)\b", part, re.I)]
+        if cmd.verb in ("el_type", "type"):
+            if any(re.search(r"输入|键入|填写|\b(type|enter)\b", part, re.I) for part in repeat_parts):
+                return None
+            return "type", el["id"], element_role(el), cmd.args["text"]
+        if self._ark_submit(el) and not any(
+                re.search(r"点|按|搜索|提交|查询|\b(click|press|submit|search)\b", part, re.I) for part in repeat_parts):
+            fields = [e for e in self.table.elements.values() if element_role(e) in ("textfield", "searchfield", "textarea")]
+            # The AX table used to plan this batch may still show the value
+            # from before the write. Include the last acknowledged input.
+            values = tuple(sorted((e.get("id") or "", self._ark_form_value(e) or "") for e in fields))
+            return "submit", el["id"], element_name(el).casefold(), values
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
@@ -565,6 +714,9 @@ class Brain:
                 if self.table is not None and self.table.frame_seq != frame.seq:
                     self.table = None
         table = self.table
+        if self.ark_user and not self.cfg.dry_run and not self.cfg.guide:
+            from ..providers.ark import FirstPlan
+            self._ark_view = FirstPlan(frame, table, self.ark_mode, [])
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -619,13 +771,39 @@ class Brain:
                 cmd, timing, assessment = item
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
+                self._approval_view = None
+                # Risk checks overlap the previous input. Check freshness
+                # after the answer arrives, before showing a confirmation.
+                if self._prepared and self._turn_mutated and not self.cfg.dry_run and not self.killswitch.stopped:
+                    pending = await assessment
+                    if (pending.action != "deny" and self.refresh_after_input()
+                            and not self.first_observation_valid()):
+                        break
+                action = self._ark_action_key(cmd)
+                if action and self._ark_acknowledged.get(action[:-1]) == action[-1]:
+                    assessment.cancel()
+                    await asyncio.gather(assessment, return_exceptions=True)
+                    self.feedback.append("Skipped a duplicate acknowledged input. Check the current result.")
+                    continue
                 await self._dispatch(cmd, timing, frame, assessment)
-                if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
+                if timing.extra.get("refresh"):
+                    break
+                if (cmd.verb in MUTATING and timing.extra.get("verdict") != "deny"
+                        and (not self.ark_user or (not timing.extra.get("error") and timing.dispatched_t is not None))):
                     self._turn_mutated = True
                 if not self.cfg.dry_run and cmd.verb in MUTATING:
                     w = asyncio.create_task(self._watch_app_response(timing))
                     watchers.append(w)
                     self._watchers.append(w)
+            # Only a prepared stream reaches this break. It has already
+            # yielded its whole batch. No old line or assessment is reused.
+            self._done_summary = None
+            self.feedback.append("The screen changed after the acknowledged action. The remaining lines were discarded. "
+                                 "Use the new screen and controls. Do not repeat completed input or submission.")
+            for check in assessments:
+                if not check.done():
+                    check.cancel()
+            await asyncio.gather(*assessments, return_exceptions=True)
 
         assessments = []
         disp_task = asyncio.create_task(dispatcher())
@@ -715,6 +893,7 @@ class Brain:
             raise
         finally:
             self._prepared = None
+            self._approval_view = self._ark_view = None
             if replan_task:
                 replan_task.cancel()
                 if self.ark_user:

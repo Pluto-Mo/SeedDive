@@ -33,6 +33,16 @@ ARK_NO_FRAME = "没有可用的新画面，请检查屏幕录制权限和共享�
 
 def _ark_error(detail, fallback):
     # Don't include provider response bodies, commands, task text or credentials.
+    reasons = {
+        "selection_unverified": "没有选中原来的文字，已停止。请让输入框可见后再试。",
+        "replacement_unverified": "没有确认替换结果，已停止。请核对输入框内容。",
+        "off_target_app": "共享应用不在最前面。请先切回该应用，核对内容后再操作。",
+        "stale_target": "目标控件已变化，旧操作已停止。请确认当前位置。",
+        "observation_changed": "画面或共享窗口已变化，未继续执行旧指令。",
+        "max_turns": "已达到本轮操作次数上限。请核对结果，再决定是否继续。",
+    }
+    if detail in reasons:
+        return detail, reasons[detail]
     if detail == "preview incomplete":
         return "preview_incomplete", "预演中有步骤未通过检查，没有实际操作应用。"
     if detail in ("Ark HTTP 401", "Ark HTTP 403", "Missing ARK_API_KEY"):
@@ -529,6 +539,7 @@ class Session:
 
     def _bind_ark(self, b, voice):
         epoch, mode = self.ark_epoch, self.mode
+        scope = self.target_app, self.capture_mode
         b.ark_user = True
         b.ark_mode = mode
         generation = voice.generation if voice is not None else None
@@ -537,6 +548,7 @@ class Session:
             b.voice_generation = b.executor.voice_generation = generation
         b.ark_current = lambda: (
             epoch == self.ark_epoch and mode == self.mode and not self.stopping and not self.guard_tripped()
+            and scope == (self.target_app, self.capture_mode)
             and (self.job is None or not self.job.cancelling())
             and (voice is None or voice._current(generation))
         )
@@ -545,6 +557,8 @@ class Session:
         self.idle()
         if voice is not None and (voice is not self.live or not self.cfg.provider.startswith("ark:")):
             raise ValueError("invalid audio session")
+        if voice is not None and voice.ark_scope != (self.target_app, self.capture_mode):
+            raise ValueError("shared application changed")
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
@@ -602,11 +616,20 @@ class Session:
             raise ValueError("waiting for a fresh frame")
         return frame
 
+    def require_fresh_frame(self):
+        latest = self.ring.newest()
+        self.fresh_after = (self.clock.now(), latest.seq if latest is not None else -1)
+
     async def fresh(self):
-        if self.fresh_after is not None:
-            if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, 5):
+        while self.fresh_after is not None:
+            # A heartbeat can arrive after Stop but still have the same clock
+            # reading. Only a later sequence can break that tie.
+            cutoff = self.fresh_after
+            stamp, seq = cutoff
+            if not await self.ring.wait_for(lambda f, t=stamp, n=seq: f.t >= t and f.seq > n, 5):
                 raise ValueError("waiting for a fresh frame")
-            self.fresh_after = None
+            if self.fresh_after == cutoff:
+                self.fresh_after = None
 
     async def plan(self, b, t):
         ark = getattr(b, "ark_user", False)
@@ -657,9 +680,20 @@ class Session:
                 self.stopped.add(t.id)
                 code, message = result.status, "Task ended without verification"
                 if ark:
-                    code, message = _ark_error((result.error or "").removeprefix("ProviderError: ")
-                                               .removeprefix("ValueError: "), (code, "未能确认任务结果，请检查画面后再试。"))
+                    detail = (result.error or "").removeprefix("ProviderError: ").removeprefix("ValueError: ")
+                    if result.status == "stopped":
+                        for timing in reversed(getattr(result, "timings", ())):
+                            if timing.extra.get("error"):
+                                detail = str(timing.extra["error"]).partition(":")[0]
+                                break
+                    code, message = _ark_error(detail or code, (code, "未能确认任务结果，请检查画面后再试。"))
                 await self.emit("error", code=code, message=message)
+        except asyncio.CancelledError:
+            # stop() and voice interruption own external cancellation. An
+            # expired request can also cancel itself when its scope changed.
+            if not ark or self.current != t.id or asyncio.current_task().cancelling():
+                raise
+            self.stopped.add(t.id)
         except TimeoutError:
             message = "任务执行超时，请检查画面后再试。" if ark else "Task exceeded its time limit"
             self.stopped.add(t.id)
@@ -765,6 +799,7 @@ class Session:
             from ..live.ark import ArkConversation
 
             self.live = ArkConversation(self, spec)
+            self.live.ark_scope = self.target_app, self.capture_mode
             self.audio.clear()
             self._discard_ark_audio = False
             await self.emit("live.state", on=True, provider=spec)
@@ -862,7 +897,7 @@ class Session:
         self.audio.clear()
         if self.live is not None:
             self.live.cancel_tools()
-        self.fresh_after = self.clock.now()
+        self.require_fresh_frame()
         for job in (self.transcription, self.job):
             if job and not job.done() and job != asyncio.current_task():
                 job.cancel()

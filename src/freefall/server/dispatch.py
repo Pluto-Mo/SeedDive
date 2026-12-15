@@ -206,6 +206,11 @@ class SessionBrain(Brain):
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         error = timing.extra.get("error")
+        if error == "observation_changed" and self.refresh_after_input():
+            # The view may also have changed during the safety notification
+            # or the final client label update. Replan, never retry this line.
+            timing.extra["refresh"] = True
+            return
         if error or timing.extra.get("verdict") == "deny":
             self._done_summary = None
             self.interrupt("command rejected")

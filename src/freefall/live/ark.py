@@ -94,7 +94,7 @@ class ArkConversation:
             old.cancel()
         if job and job is s.job and not job.done():
             job.cancel()
-            s.fresh_after = s.clock.now()
+            s.require_fresh_frame()
         self.ready = asyncio.create_task(self._interrupt(self.generation, old, job, task_id))
         self.transitions.add(self.ready)
         self.ready.add_done_callback(self.transitions.discard)
