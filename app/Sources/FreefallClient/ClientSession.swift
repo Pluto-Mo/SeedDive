@@ -104,6 +104,7 @@ public final class ClientSession {
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    var lastFrameSeq: UInt32 = 0
     private let simulation = Executor(mode: .dryRun)
     // halt invalidates the generation before it waits for the serial worker.
     // Read it on that queue immediately before each action.
@@ -387,9 +388,14 @@ public final class ClientSession {
         }
     }
 
-    func sendFrame(_ f: CapturedFrame) {
+    func sendFrame(_ captured: CapturedFrame) {
         guard connection.isOpen else { return }
         lastCaptureFailure = nil
+        // A capturer restarted after the target app relaunches counts from 1 again,
+        // and the brain rejects any seq that does not increase.
+        var f = captured
+        if f.seq <= lastFrameSeq { f.seq = lastFrameSeq &+ 1 }
+        lastFrameSeq = f.seq
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
