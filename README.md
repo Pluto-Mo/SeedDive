@@ -1,3 +1,6 @@
+> **豆包 macOS 版** · [安装、授权与四种模式实测指南](DOUBAO.zh-CN.md)
+> This fork adds a Doubao voice panel for macOS. The instructions below describe the upstream Freefall project. For this build use `make app-stable` in this checkout, then choose **Doubao (Ark)** in Settings → Models.
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
@@ -7,7 +10,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml"><img src="https://github.com/walidboulanouar/freefall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/jiangjiangshishi123/skydive-doubao-qianwen/actions/workflows/ci.yml"><img src="https://github.com/jiangjiangshishi123/skydive-doubao-qianwen/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
