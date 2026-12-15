@@ -746,13 +746,27 @@ final class AppState: ObservableObject {
         }
         s.events.frame = { [weak self, weak s] _ in
             guard let self, let s, self.session === s, self.usesArk, !self.arkFrameReady else { return }
+            if self.arkCaptureIssue != nil {
+                self.barDetail = "画面已恢复，请重新发送指令。"
+            }
             self.arkCaptureIssue = nil
             self.arkFrameReady = true
             self.sendPending(on: s)
         }
         s.events.error = { [weak self, weak s] error in
             guard let self, let s, self.session === s, self.usesArk else { return }
-            if error.code == "capture_start" {
+            if error.code == "target_exited" {
+                // Retire history, voice and pending actions bound to the old
+                // process. A relaunch gets its own session and fresh frames.
+                self.changeSession()
+                self.arkCaptureIssue = "共享应用已退出，旧任务已取消。请重新打开目标应用。"
+            } else if error.code == "capture_stalled" {
+                self.silenceInput()
+                s.userStop()
+                self.arkFrameReady = false
+                self.failPending(error.message)
+                self.arkCaptureIssue = "共享窗口没有新画面，已暂停。请还原窗口或重新连接。"
+            } else if error.code == "capture_start" {
                 self.arkFrameReady = false
                 if self.live { self.endLive(notify: true) }
                 if self.listening { self.silenceInput(); s.userStop() }

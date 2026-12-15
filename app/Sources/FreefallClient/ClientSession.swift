@@ -214,7 +214,10 @@ public final class ClientSession {
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         capturing = true  // no more retries
+        captureAttempt = UUID()
+        lastPrivateFrame = nil
         capturer?.stop()
+        capturer = nil
         tap?.stop()
         stateTimer?.invalidate()
         connection.close()
@@ -236,18 +239,48 @@ public final class ClientSession {
 
     private func startPublishing() {
         if config.captureEnabled { startCapture() }
-        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.checkPrivateCapture(now: self.clock.now())
+            self.publishState()
+        }
+    }
+
+    private var captureAttempt = UUID()
+    private var lastPrivateFrame: Double?
+
+    /// ScreenCaptureKit can stop producing frames when a window is minimized.
+    /// The socket can remain open. Report the gap only once per interruption.
+    func checkPrivateCapture(now: Double) {
+        guard config.isPrivate, let last = lastPrivateFrame, now - last > 4 else { return }
+        lastPrivateFrame = nil
+        events.error(ErrorEvent(code: "capture_stalled", message: "Show the shared app's window"))
+    }
+
+    func targetExited() {
+        guard config.isPrivate, capturing, capturer != nil else { return }
+        captureAttempt = UUID()
+        capturing = false
+        lastPrivateFrame = nil
+        capturer?.stop()
+        events.error(ErrorEvent(code: "target_exited", message: "Shared application closed"))
     }
 
     func startCapture() {
+        let token = UUID()
+        captureAttempt = token
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
-            DispatchQueue.main.async { self?.sendFrame(f) }
+            DispatchQueue.main.async {
+                guard let self, self.captureAttempt == token else { return }
+                self.sendFrame(f)
+            }
         }
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
-                self?.events.log(e)
-                if e.contains("target app exited") { self?.capturing = false }
+                guard let self, self.captureAttempt == token else { return }
+                self.events.log(e)
+                if e.contains("target app exited") { self.targetExited() }
             }
         }
         capturer = c
@@ -306,6 +339,11 @@ public final class ClientSession {
             }
         }
         appObservers = [
+            ws.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      self.capturer?.bound?.pid == app.processIdentifier else { return }
+                self.targetExited()
+            },
             ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: retry),
             ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: retry),
         ]
@@ -390,6 +428,7 @@ public final class ClientSession {
 
     func sendFrame(_ captured: CapturedFrame) {
         guard connection.isOpen else { return }
+        if config.isPrivate { lastPrivateFrame = clock.now() }
         lastCaptureFailure = nil
         // A capturer restarted after the target app relaunches counts from 1 again,
         // and the brain rejects any seq that does not increase.
