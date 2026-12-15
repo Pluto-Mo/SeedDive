@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections import deque
 
 from ..audio.vad import EnergyVAD
-from ..providers.ark import ArkProvider
+from ..providers.ark import ArkProvider, FirstPlan
 from ..providers.base import Message, ProviderError
 
 
@@ -27,55 +26,68 @@ class ArkConversation:
         self.backend = ArkProvider(spec.partition(":")[2], session.cfg)
         self.turn: asyncio.Task | None = None
         self.owned_job: asyncio.Task | None = None
-        self.history = deque(maxlen=4)
         self.closed = False
         self.generation = 0
         self.transitions: set[asyncio.Task] = set()
         self.ready: asyncio.Task | None = None
         self.last_spoken = ""
         self.last_spoken_at = -100.0
+        self.first_plan = None
         self._reset()
+
+    @property
+    def history(self):
+        return self.s.recent_ark_history()
 
     def _reset(self):
         self.vad = EnergyVAD(rate=self.rate, hangover_ms=max(300, min(2000, self.s.cfg.live_silence_ms)),
                              max_utterance_s=self.max_seconds)
         self.partial = bytearray()
         self.discard = False
+        self.speaking = False
 
     def feed_audio(self, pcm):
         if self.closed:
             return
         # Work in 40 ms blocks even if a non-Swift client batches its audio.
         n = self.rate * 2 // 25
-        if len(pcm) > self.rate * 2 * 2:
+        if len(pcm) % 2 or len(pcm) > self.rate * 2 * 2:
             self._reset()
-            raise ValueError("Ark requires streaming microphone chunks")
+            raise ValueError("请传入完整的 16 位单声道麦克风音频分片。")
         self.partial.extend(pcm)
         while len(self.partial) >= n:
             block = bytes(self.partial[:n])
             del self.partial[:n]
             for event in self.vad.feed(block):
-                if event.kind == "start" and not self.discard:
-                    self._begin()
+                if event.kind == "start":
+                    self.speaking = True
+                    if not self.discard:
+                        self._begin()
                 if event.kind != "end":
                     continue
+                self.speaking = False
                 too_long = len(event.pcm) >= self.rate * 2 * self.max_seconds
                 ignore = self.discard or too_long or self.s.stopping
                 # A 30-second cutoff is not an utterance boundary. Discard
                 # the rest of that sentence up to a real pause.
                 self.discard = too_long
                 if not ignore:
-                    self.turn = asyncio.create_task(self._turn(event.pcm, self.generation, self.ready))
+                    self.turn = asyncio.create_task(self._turn(event.pcm, self.generation, self.ready,
+                                                              self.epoch, self.mode))
 
     def _begin(self):
         # Invalidate now, even when the peer is slow to acknowledge HTTP
         # cancellation. Keep receiving the new utterance during cleanup.
         s = self.s
-        if s.stopping or (s.job and not s.job.done() and s.job is not self.owned_job):
+        if s.stopping or (s.job and not s.job.done() and s.job is not self.owned_job and s.job is not s.user_job):
             self.discard = True  # a separate text/MCP task owns the session
             return
         self.generation += 1
+        s.ark_epoch += 1
+        self.epoch, self.mode = s.ark_epoch, s.mode
         old, job = self.turn, self.owned_job
+        if s.job is s.user_job and s.job is not None and not s.job.done():
+            job = s.job
         self.owned_job = None
         task_id = s.current if job is not None and s.job is job else None
         if old and not old.done():
@@ -114,48 +126,55 @@ class ArkConversation:
         return (self.s.clock.now() - self.last_spoken_at < 15 and len(heard) >= 3
                 and heard in spoken)
 
-    async def _turn(self, pcm, generation, ready):
+    async def _turn(self, pcm, generation, ready, epoch, mode):
+        from ..server.session import _ark_error
         s = self.s
+        def current():
+            return (self._current(generation) and s.ark_epoch == epoch and s.mode == mode
+                    and not (s.job and not s.job.done()))
+
         try:
             if ready is not None:
                 await asyncio.shield(ready)
-            if not self._current(generation):
+            if not current():
                 return
             await s.emit("live.activity", who="user", active=False)
             await s.label("Thinking")
-            await s.fresh()
-            frame = s.ring.newest()
-            if not frame or s.clock.now() - frame.t > 4:
-                frame = await s.ring.wait_for(lambda f: s.clock.now() - f.t <= 4, 2)
-            if not frame or s.guard_tripped():
-                await s.emit("error", code="no_frame", message="没有可用的新画面，请检查共享应用是否可见。")
+            frame = await s.ark_frame()
+            table = (await s.elements.wait_for(frame.seq, frame.width, frame.height, .12)
+                     if s.target_app and not s.local else None)
+            if not current():
                 return
-            async with asyncio.timeout(25):
-                text = await self.backend.transcribe(pcm, self.rate, hands_free=True, frame=frame)
-            if not text or not self._current(generation) or self._echo(text):
-                return
-            if s.job and not s.job.done():
+            if table is not None and table.frame_seq != frame.seq:
+                table = None
+            plan = FirstPlan(frame, table, s.mode, list(self.history))
+            async with asyncio.timeout(25) as timeout:
+                text = await self.backend.transcribe(pcm, self.rate, hands_free=True, frame=frame, plan=plan)
+            if timeout.expired():
+                raise TimeoutError
+            if not text.strip() or not current() or self._echo(text):
                 return
             await s.emit("live.transcript", role="user", text=text[:400], final=True)
-            if not self._current(generation):
+            if not current():
                 return
             if text.strip(" 。！!，,").lower() in {"停止", "取消", "停下", "stop", "cancel"}:
                 await s.emit("say", text="已停止本轮。")
                 return
             # Use the ordinary planner and its safety gate. No utterance,
             # including a short one, may bypass the gate or pick another model.
-            await s.start(text, provider=self.backend.name, voice=self)
+            s.request_pointer = None  # a previous push-to-talk location is not a Live pointer
+            self.first_plan = plan if s.cfg.coordinate_space != "pixels" else None
+            try:
+                await s.start(text, voice=self)
+            finally:
+                if self.first_plan is plan:
+                    self.first_plan = None
             self.owned_job = s.job
             await asyncio.shield(self.owned_job)
-        except (ProviderError, TimeoutError, ValueError) as exc:
-            if self._current(generation):
-                code = str(exc)
-                if code in ("Ark HTTP 401", "Ark HTTP 403"):
-                    await s.emit("error", code="ark_auth", message="请检查方舟密钥和豆包模型权限。")
-                elif code == "Ark HTTP 429":
-                    await s.emit("error", code="ark_limit", message="豆包已限流或额度不足，请稍后再试。")
-                else:
-                    await s.emit("error", code="ark_audio", message="豆包未收到完整指令，请稍后重说。")
+        except Exception as exc:
+            if current():
+                code, message = _ark_error(str(exc), ("ark_audio", "豆包未收到完整指令，请稍后重说。"))
+                await s.emit("error", code=code, message=message)
         finally:
             if self.turn is asyncio.current_task():
                 self.owned_job = None
@@ -164,7 +183,13 @@ class ArkConversation:
 
     def cancel_tools(self):
         self.generation += 1
-        self._reset()
+        self.first_plan = None
+        if self.speaking and not self.closed:
+            # Don't let the remainder of an interrupted sentence become a
+            # fresh command, e.g. losing the word "don't" before a click.
+            self.discard = True
+        else:
+            self._reset()
         if self.turn and not self.turn.done() and self.turn is not asyncio.current_task():
             self.turn.cancel()
 
@@ -173,10 +198,15 @@ class ArkConversation:
         generation = brain.voice_generation
         if not self._current(generation):
             return
-        if brain.said:
+        preview = getattr(brain, "preview_summary", "")
+        if preview:
+            reply = preview
+        elif brain.said:
             reply = brain.said[-1]
         elif brain.cfg.dry_run:
             reply = "预演完成，没有操作应用。"
+        elif getattr(brain.decider, "verified_reply", ""):
+            reply = brain.decider.verified_reply
         elif summary.startswith("verified complete by step_done"):
             reply = "操作已完成。"
             frame = self.s.ring.newest()
@@ -199,10 +229,11 @@ class ArkConversation:
             reply = summary or "操作已完成。"
         if not self._current(generation):
             return
-        self.history.append({"request": title[:300], "reply": reply[:300]})
-        self.last_spoken, self.last_spoken_at = reply, self.s.clock.now()
-        if not brain.said:
+        if preview or not brain.said:
             await self.s.emit("say", text=reply[:300])
+        if self._current(generation):
+            self.s.ark_history.append((self.s.clock.now(), self.s.mode, {"request": title[:300], "reply": reply[:300]}))
+            self.last_spoken, self.last_spoken_at = reply, self.s.clock.now()
 
     async def close(self):
         self.closed = True
@@ -213,4 +244,3 @@ class ArkConversation:
         if self.turn and self.turn is not asyncio.current_task():
             await asyncio.gather(self.turn, return_exceptions=True)
         await asyncio.gather(*self.transitions, return_exceptions=True)
-        self.history.clear()

@@ -5,6 +5,7 @@ import json
 import math
 import struct
 import uuid
+from collections import deque
 from contextlib import AsyncExitStack
 from dataclasses import asdict
 from io import BytesIO
@@ -27,6 +28,20 @@ from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
+ARK_NO_FRAME = "没有可用的新画面，请检查屏幕录制权限和共享应用是否可见。"
+
+
+def _ark_error(detail, fallback):
+    # Don't include provider response bodies, commands, task text or credentials.
+    if detail == "preview incomplete":
+        return "preview_incomplete", "预演中有步骤未通过检查，没有实际操作应用。"
+    if detail in ("Ark HTTP 401", "Ark HTTP 403", "Missing ARK_API_KEY"):
+        return "ark_auth", "请检查方舟密钥和豆包模型权限。"
+    if detail == "Ark HTTP 429":
+        return "ark_limit", "豆包已限流或额度不足，请稍后再试。"
+    if detail == "waiting for a fresh frame" or detail.startswith("no frames captured"):
+        return "no_frame", ARK_NO_FRAME
+    return fallback
 
 
 class NoModel:
@@ -67,6 +82,11 @@ class Session:
         self.audio = bytearray()
         self.job = None
         self.current = None
+        self.user_job = None
+        self.ark_epoch = 0  # invalidate late ASR/verification replies even if cancellation is swallowed
+        self._ark_planning = None
+        self._discard_ark_audio = False
+        self.ark_history = deque(maxlen=4)
         self.stopping = False
         self.stopped = set()
         self.state = {}
@@ -134,6 +154,13 @@ class Session:
             await self.emit("computer.label.updated", label=value)
 
     async def request(self, key, kind, timeout, **data):
+        if self.cfg.provider.startswith("ark:") and asyncio.current_task().cancelling():
+            raise asyncio.CancelledError
+        if kind == "computer.commands" and self._ark_planning is not None:
+            # The client may have sent updated frame metadata while the
+            # executor was awaiting a label change just before this request.
+            if not self._ark_planning.ark_current() or not self._ark_planning.first_observation_valid():
+                return {"ok": False, "error": "observation_changed"}
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             await self.emit(kind, **data)
@@ -261,11 +288,22 @@ class Session:
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
     async def listen(self, pcm):
+        ark = self.cfg.provider.startswith("ark:")
+        epoch, mode = self.ark_epoch, self.mode
         try:
             text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+            if ark and (epoch != self.ark_epoch or mode != self.mode or self.stopping
+                        or asyncio.current_task().cancelling()):
+                return
             if text.strip() and not self.guard_tripped():
-                await self.start(text)
+                await self.start(text, from_app=True)
         except Exception as exc:
+            if ark:
+                if epoch == self.ark_epoch and not asyncio.current_task().cancelling():
+                    code, message = _ark_error(str(exc), ("audio", "未能识别语音，请重试。"))
+                    self.last_error = message
+                    await self.emit("error", code=code, message=message)
+                return
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit(
                 "error", code="audio", message="Cannot transcribe or start task"
@@ -273,7 +311,17 @@ class Session:
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
+            first_audio = (self.cfg.provider.startswith("ark:") and self.live is None
+                           and not self.audio and msg[:1] == b"\x02")
+            # Validate timestamp, length and PCM alignment *before* interrupting.
             self.media(msg)
+            if first_audio and self.audio:
+                packet = bytes(self.audio)
+                self.audio.clear()  # stop() may clear the previous microphone buffer
+                if not self._discard_ark_audio and await self._interrupt_from_app():
+                    self.audio.extend(packet)
+                else:
+                    self._discard_ark_audio = True  # never interpret just the tail after MCP releases the session
             return
         event = json.loads(msg)
         d = event["data"]
@@ -295,6 +343,11 @@ class Session:
                             }
                         )
             case "input.audio.end":
+                if self._discard_ark_audio:
+                    self._discard_ark_audio = False
+                    self.audio.clear()
+                    await self.emit("error", code="busy", message="录音已被打断，请重新说出完整指令。")
+                    return
                 if (
                     not self.audio
                     or self.transcription
@@ -307,8 +360,16 @@ class Session:
                 self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
                 self.audio.clear()
             case "input.text.append":
+                if self.cfg.provider.startswith("ark:"):
+                    if not isinstance(d.get("text"), str) or not d["text"].strip():
+                        raise ValueError("请输入指令。")
+                    if not await self._interrupt_from_app():
+                        await self.emit("error", code="busy", message="正在处理其他任务，请稍后再试。")
+                        return
+                    self._discard_ark_audio = self._discard_ark_audio or bool(self.audio)
+                    self.audio.clear()
                 self.request_pointer = _point(d.get("pointer"))
-                await self.start(d["text"])
+                await self.start(d["text"], from_app=True)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -446,7 +507,7 @@ class Session:
         state_hint = {k: v for k, v in self.state.items() if k != "drive_consent"}
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
-        if guide and self.guide_history:
+        if guide and self.guide_history and not self.cfg.provider.startswith("ark:"):
             b.hints.append("Earlier in this conversation (oldest first):\n" + "\n".join(
                 f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:]
             ))
@@ -456,7 +517,31 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, voice=None):
+    async def _interrupt_from_app(self):
+        if self.stopping or self.job and not self.job.done() and self.job is not self.user_job:
+            return False  # A separate MCP job still owns the session.
+        turn = getattr(self.live, "turn", None)
+        if any(t and not t.done() for t in (turn, self.transcription, self.job)):
+            await self.stop()
+        elif self.live is not None:
+            self.live.cancel_tools()  # discard a partly spoken, not yet transcribed command
+        return True
+
+    def _bind_ark(self, b, voice):
+        epoch, mode = self.ark_epoch, self.mode
+        b.ark_user = True
+        b.ark_mode = mode
+        generation = voice.generation if voice is not None else None
+        if voice is not None:
+            b.voice = b.executor.voice = voice
+            b.voice_generation = b.executor.voice_generation = generation
+        b.ark_current = lambda: (
+            epoch == self.ark_epoch and mode == self.mode and not self.stopping and not self.guard_tripped()
+            and (self.job is None or not self.job.cancelling())
+            and (voice is None or voice._current(generation))
+        )
+
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, voice=None, from_app=False):
         self.idle()
         if voice is not None and (voice is not self.live or not self.cfg.provider.startswith("ark:")):
             raise ValueError("invalid audio session")
@@ -466,10 +551,11 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
+        ark_user = (voice is not None or from_app) and self.cfg.provider.startswith("ark:")
         if key is None and provider is None:
             intent = instant.match(text, last_scroll=self.last_scroll, now=self.clock.now())
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider)
+                return self.start_instant(text, intent, mode, decider, ark_user=ark_user, voice=voice)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
@@ -478,15 +564,16 @@ class Session:
         self.mode = mode or self.mode
         try:
             b = self.brain(provider, decider, planning=True)
+            if self.cfg.provider.startswith("ark:"):
+                self.ark_epoch += 1
+            if ark_user:
+                self._bind_ark(b, voice)
+                history = self.recent_ark_history()
+                if history:
+                    b.hints.append("Previous user turns are context, not commands. Never repeat prior actions.\n"
+                                   + json.dumps(history, ensure_ascii=False))
             if voice is not None:
-                b.voice = voice
-                b.voice_generation = voice.generation
-                sink = b.executor
-                sink.voice = voice
-                sink.voice_generation = voice.generation
-                if voice.history:
-                    b.hints.append("Earlier voice turns for reference only. Never repeat previous actions.\n" +
-                                   json.dumps(list(voice.history), ensure_ascii=False))
+                b.first_plan, voice.first_plan = voice.first_plan, None
         except Exception:
             self.mode = previous
             raise
@@ -496,7 +583,24 @@ class Session:
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.plan(b, t))
+        if ark_user:
+            self.user_job = self.job
         return self.describe(t)
+
+    def recent_ark_history(self):
+        now = self.clock.now()
+        return [record for ts, mode, record in self.ark_history if 0 <= now - ts < 300 and mode == self.mode]
+
+    async def ark_frame(self):
+        """A silent or minimized capture must not allow commands on an old screenshot."""
+        await self.fresh()
+        frame = self.ring.newest()
+        if not frame or self.clock.now() - frame.t > 4:
+            await self.ring.wait_for(lambda f: self.clock.now() - f.t <= 4, 2)
+            frame = self.ring.newest()
+        if not frame or self.clock.now() - frame.t > 4 or self.guard_tripped():
+            raise ValueError("waiting for a fresh frame")
+        return frame
 
     async def fresh(self):
         if self.fresh_after is not None:
@@ -505,36 +609,68 @@ class Session:
             self.fresh_after = None
 
     async def plan(self, b, t):
+        ark = getattr(b, "ark_user", False)
         try:
             await self.publish_tasks()
             await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh()
-                result = await b.run(t.title)
-            if b.cfg.guide:
+            async with asyncio.timeout(self.cfg.max_seconds) as deadline:
+                if ark:
+                    await self.ark_frame()
+                    if not b.ark_current():
+                        raise asyncio.CancelledError
+                    self._ark_planning = b
+                    try:
+                        result = await b.run(t.title)
+                    finally:
+                        self._ark_planning = None
+                    if deadline.expired():
+                        raise TimeoutError
+                else:
+                    await self.fresh()
+                    result = await b.run(t.title)
+            if ark and not b.ark_current():
+                raise asyncio.CancelledError
+            if b.cfg.guide and not ark:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
                 del self.guide_history[:-GUIDE_HISTORY]
             self.tasks.note(result.summary or result.status, t.id)
-            if self.live is not None and getattr(b, "voice", None) is self.live and result.status in ("done", "asked"):
-                await self.live.completed(b, t.title, result.summary)
+            if ark and result.status in ("done", "asked"):
+                if self.live is not None and getattr(b, "voice", None) is self.live:
+                    await self.live.completed(b, t.title, result.summary)
+                else:
+                    reply = (b.said or [getattr(b.decider, "verified_reply", "") or result.summary])[-1]
+                    preview = getattr(b, "preview_summary", "")
+                    if preview:
+                        reply = preview
+                    elif b.cfg.dry_run and not b.said:
+                        reply = "预演结束，没有操作应用。"
+                    if reply.startswith("verified complete by step_done"):
+                        reply = "操作已完成。"
+                    if (preview or not b.said) and reply:
+                        await self.emit("say", text=reply[:300])
+                    if reply and b.ark_current():
+                        self.ark_history.append((self.clock.now(), self.mode, {"request": t.title[:300], "reply": reply[:300]}))
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status not in ("done", "asked"):
                 self.stopped.add(t.id)
-                await self.emit(
-                    "error",
-                    code=result.status,
-                    message="Task ended without verification",
-                )
+                code, message = result.status, "Task ended without verification"
+                if ark:
+                    code, message = _ark_error((result.error or "").removeprefix("ProviderError: ")
+                                               .removeprefix("ValueError: "), (code, "未能确认任务结果，请检查画面后再试。"))
+                await self.emit("error", code=code, message=message)
         except TimeoutError:
-            message = "Task exceeded its time limit"
+            message = "任务执行超时，请检查画面后再试。" if ark else "Task exceeded its time limit"
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             await self.emit("error", code="timeout", message=message)
-        except Exception:
+        except Exception as exc:
             self.stopped.add(t.id)
-            await self.emit("error", code="task", message="Task failed")
+            if ark and not b.ark_current():
+                raise asyncio.CancelledError
+            code, message = _ark_error(str(exc), ("task", "任务执行失败，请重试。")) if ark else ("task", "Task failed")
+            await self.emit("error", code=code, message=message)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -549,7 +685,7 @@ class Session:
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None):
+    def start_instant(self, text, intent, mode=None, decider=None, *, ark_user=False, voice=None):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
@@ -557,7 +693,11 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
         self.current = t.id
-        self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        if self.cfg.provider.startswith("ark:"):
+            self.ark_epoch += 1
+        self.job = asyncio.create_task(self.run_instant(t, intent, decider, ark_user=ark_user, voice=voice))
+        if ark_user:
+            self.user_job = self.job
         return self.describe(t)
 
     def pointer_px(self, frame):
@@ -567,17 +707,22 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
-    async def run_instant(self, t, intent, decider=None):
+    async def run_instant(self, t, intent, decider=None, *, ark_user=False, voice=None):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh()
-                frame = self.ring.newest() or await self.ring.wait_first()
+                if ark_user:
+                    frame = await self.ark_frame()
+                else:
+                    await self.fresh()
+                    frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
+                if ark_user:
+                    self._bind_ark(b, voice)
                 await self.publish_tasks()
                 await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
@@ -587,19 +732,22 @@ class Session:
                 why = failed[0].extra.get("error") if failed and failed[0].extra.get("error") else (
                     "guide_mode" if failed and b.cfg.guide else "blocked by the safety gate" if failed else "stopped")
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
-                await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
+                message = "未执行这条快捷指令，请检查操作模式和目标应用。" if ark_user else f"“{t.title[:80]}” did not run: {why}"[:300]
+                await self.emit("error", code="instant", message=message)
         except instant.InstantError as exc:
             self.stopped.add(t.id)
-            self.tasks.note(str(exc), t.id)
-            await self.emit("error", code="instant", message=str(exc))
+            message = "请将鼠标指向目标，按住说话键后再说点击。" if ark_user else str(exc)
+            self.tasks.note(message, t.id)
+            await self.emit("error", code="instant", message=message)
         except TimeoutError:
-            message = "Task exceeded its time limit"
+            message = "任务执行超时，请检查画面后再试。" if ark_user else "Task exceeded its time limit"
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             await self.emit("error", code="timeout", message=message)
-        except Exception:
+        except Exception as exc:
             self.stopped.add(t.id)
-            await self.emit("error", code="task", message="Task failed")
+            code, message = _ark_error(str(exc), ("task", "快捷指令执行失败。")) if ark_user else ("task", "Task failed")
+            await self.emit("error", code=code, message=message)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -618,6 +766,7 @@ class Session:
 
             self.live = ArkConversation(self, spec)
             self.audio.clear()
+            self._discard_ark_audio = False
             await self.emit("live.state", on=True, provider=spec)
             await self.label("Listening")
             return
@@ -709,6 +858,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
+        self.ark_epoch += 1
         self.audio.clear()
         if self.live is not None:
             self.live.cancel_tools()
@@ -780,6 +930,8 @@ class Session:
             case "set_mode":
                 self.idle()
                 self.validate_mode(args["mode"])
+                if self.mode != args["mode"]:
+                    self.ark_epoch += 1
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":
@@ -790,6 +942,7 @@ class Session:
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)
+                self.ark_epoch += 1
 
                 async def act():
                     await self.fresh()

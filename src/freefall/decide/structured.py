@@ -112,6 +112,8 @@ class StructuredDecider:
     def __init__(self, provider: Provider):
         self.provider = provider
         self.name = f"structured:{provider.name}"
+        self.verified_reply = ""
+        self._verification = None
 
     async def decide(
         self, questions: list[Question], *, text="", images=(), state=None
@@ -134,7 +136,18 @@ class StructuredDecider:
                 for q in questions
             ],
         }
-        messages = [Message("system", _PROMPT), Message("user", json.dumps(payload))]
+        narrate = (self.name.startswith("structured:ark:") and len(questions) == 1
+                   and questions[0].name == "step_done" and questions[0].kind == "predicate")
+        prompt = _PROMPT
+        if narrate:
+            verification = self._verification = object()
+            self.verified_reply = ""
+            prompt += ("\nAlso include a top-level JSON string 'reply'. If the result is visible, "
+                       "answer the user's request with a brief description of what actually changed, "
+                       "including the precise visible item when asked. Match the user's language. "
+                       "Never read out secrets. Otherwise set reply to an empty string.")
+        messages = [Message("system", prompt),
+                    Message("user", json.dumps(payload, ensure_ascii=not self.name.startswith("structured:ark:")))]
         chunks = [
             chunk
             async for chunk in self.provider.stream(
@@ -144,7 +157,12 @@ class StructuredDecider:
         raw = "".join(chunks).strip()
         if raw.startswith("```") and raw.endswith("```"):
             raw = raw[3:-3].removeprefix("json").strip()
-        return answers(questions, _rows(raw), self.name, start)
+        checked = answers(questions, _rows(raw), self.name, start)
+        if narrate and verification is self._verification:
+            reply = json.loads(raw).get("reply")
+            if isinstance(reply, str) and (checked[0].probability or 0) >= 0.8:
+                self.verified_reply = reply.strip()[:300]
+        return checked
 
 
 def create(spec_rest, config):

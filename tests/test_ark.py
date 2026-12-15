@@ -53,6 +53,7 @@ def mock_response(monkeypatch, reply, completed=True, status=200):
         steps = [{"type": "response.output_text.delta", "delta": reply[:8]},
                  {"type": "response.output_text.delta", "delta": reply[8:]}]
         if completed:
+            steps.append({"type": "response.output_text.done", "text": reply})
             steps.append({"type": "response.completed", "response": {"status": "completed"}})
         return httpx.Response(200, text="".join("data: " + json.dumps(e) + "\n\n" for e in steps))
 

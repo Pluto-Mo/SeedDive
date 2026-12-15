@@ -155,6 +155,14 @@ class Brain:
         elements=None,
     ):
         self.provider = provider
+        self.first_plan = None  # optional plan produced with the initial utterance
+        self._prepared = None
+        self.ark_user = False
+        self.preview_steps: list[str] = []
+        self.preview_summary = ""
+        self._preview_rejected = False
+        self.ark_current = None
+        self.ark_mode = None
         # Pointer lane for `point "..."` lines; None = not available here.
         self.pointer = pointer
         # Accessibility element tables from the client (elements.ElementStore);
@@ -379,10 +387,21 @@ class Brain:
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
+        # A confirmation may take many seconds. Never post a cached command
+        # after its user request, mode, geometry or control table has changed.
+        if self.ark_current and not self.ark_current():
+            raise asyncio.CancelledError
+        if not self.first_observation_valid():
+            timing.extra["error"] = "observation_changed"
+            timing.dispatched_t = self.clock.now()
+            self._finish_timing(timing)
+            return
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
+            if self.ark_user and self.cfg.dry_run and not res.error:
+                self.preview_steps.append(cmd.verb)
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -517,6 +536,14 @@ class Brain:
             timing.extra["app_frame_seq"] = f.seq
 
     # ------------------------------------------------------------------- turn
+    def first_observation_valid(self) -> bool:
+        if self._prepared is None:
+            return True
+        frame = self.ring.newest()
+        table = self.elements.latest if self.elements is not None else None
+        return bool(frame and self.clock.now() - frame.t <= 4
+                    and self._prepared.same_observation(frame, table, self.ark_mode))
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -525,6 +552,18 @@ class Brain:
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        if self.ark_current:
+            if not self.ark_current():
+                raise asyncio.CancelledError
+            # A newer screenshot can arrive while waiting for its AX table.
+            frames = self.ring.latest(self.cfg.frames_per_turn)
+            frame = frames[-1]
+            if self.clock.now() - frame.t > 4:
+                raise ValueError("waiting for a fresh frame")
+            if self.elements is not None:
+                self.table = self.elements.for_frame(frame.width, frame.height)
+                if self.table is not None and self.table.frame_seq != frame.seq:
+                    self.table = None
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -594,7 +633,15 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        prepared, self.first_plan = self.first_plan, None
+        self._prepared = None
+        if (turn == 1 and prepared is not None and self.space == NORM1000
+                and prepared.matches(frame, table, self.ark_mode)):
+            # Follow the normal line parser, risk checks and ordered dispatcher.
+            self._prepared = prepared
+            stream = prepared.stream()
+        else:
+            stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -613,6 +660,7 @@ class Brain:
                     self._log("after_done", turn=turn, raw=p.raw)
                     continue
                 if isinstance(p, Rejected):
+                    self._preview_rejected = True
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
@@ -666,8 +714,11 @@ class Brain:
             stopped = True  # close the model stream below
             raise
         finally:
+            self._prepared = None
             if replan_task:
                 replan_task.cancel()
+                if self.ark_user:
+                    await asyncio.gather(replan_task, return_exceptions=True)
             aclose = getattr(stream, "aclose", None)
             if stopped and aclose:
                 try:
@@ -699,7 +750,10 @@ class Brain:
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
-        return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+        allowed = {"say", "note", "task"}
+        if self.ark_user:
+            allowed |= {"point_at", "el_point", "circle", "arrow", "highlight", "clear"}
+        return "say" in self._turn_verbs and self._turn_verbs <= allowed
 
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
@@ -897,8 +951,25 @@ class Brain:
                 result.status, result.error = "error", f"{type(exc).__name__}: {str(exc)[:300]}"
                 break
             result.commands += n
-            if stopped and self.killswitch.stopped:
+            if (stopped or self.ark_user) and self.killswitch.stopped:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if self.ark_user and self.cfg.dry_run and (self._turn_verbs & MUTATING or self._preview_rejected):
+                # A simulated action can never change the next screenshot. Only
+                # report steps the client acknowledged. Do not ask a verifier
+                # about real results or repeat the same plan to make them appear.
+                if (self._preview_rejected or not self.preview_steps or self.interrupted.is_set()
+                        or any(t.extra.get("error") or t.extra.get("verdict") == "deny" for t in self.timings)):
+                    result.status, result.error = "unverified", "preview incomplete"
+                else:
+                    labels = {"click": "点击", "el_press": "点击", "double": "双击", "drag": "拖动",
+                              "type": "输入", "el_type": "输入", "press": "按键", "el_focus": "定位输入框",
+                              "scroll": "滚动", "open": "打开", "hold": "按住"}
+                    steps = " → ".join(labels.get(v, "操作") for v in self.preview_steps[:5])
+                    if len(self.preview_steps) > 5:
+                        steps += "…"
+                    self.preview_summary = f"已预演 {len(self.preview_steps)} 步（{steps}），没有实际操作应用。"
+                    result.status, result.summary = "done", self.preview_summary
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
