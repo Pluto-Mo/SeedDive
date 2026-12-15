@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
+    var arkPanel: ArkPanel?
     private var indicatorObserver: AnyCancellable?
 
     /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
@@ -64,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
-            .combineLatest(state.$label, state.$listening)
+            .combineLatest(state.$label, state.$listening, state.$arkFrameReady)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
@@ -73,6 +74,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
         }
+        state.releaseCommandFocus = { [weak self] in
+            guard let self else { return }
+            if self.popover.isShown { self.popover.performClose(nil) }
+            self.arkPanel?.finishEditing()
+        }
+        state.showSettings = { [weak self] pane in
+            self?.state.settingsPane = pane
+            self?.show("settings")
+        }
+        state.showBar = { [weak self] in
+            guard let self, self.state.usesArk && self.state.onboarded && self.state.disclosureAccepted else { return }
+            if self.arkPanel == nil {
+                self.arkPanel = ArkPanel(state: self.state, hide: { [weak self] in self?.state.minimizeBar() },
+                                         settings: { [weak self] in self?.show("settings") })
+            }
+            self.arkPanel?.present()
+        }
+        state.hideBar = { [weak self] in self?.arkPanel?.orderOut(nil) }
 
         hotkey = Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey),
                         down: { [weak self] in self?.state.startListening() },
@@ -151,7 +170,7 @@ enum AppWindows {
             style.insert(.fullSizeContentView)
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
-            title = "What Freefall sends"
+            title = state.usesArk ? "豆包 · 权限与共享" : "What Freefall sends"
         default:
             view = AnyView(PopoverView(state: state).background(.regularMaterial))
         }

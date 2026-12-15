@@ -454,6 +454,12 @@ public final class Executor {
 
     // MARK: - open "name"
 
+    /// The running process for an app bundle path. Replaceable in tests.
+    var runningPID: (String) -> pid_t? = { path in
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
+    }
+
     /// Name -> app or folder on this Mac (OpenTarget), else a running app by
     /// name or bundle id. Replaceable in tests.
     public var resolveOpen: (String) -> OpenTarget? = { name in
@@ -529,6 +535,11 @@ public final class Executor {
         }
         let t = clock.now()
         if let err = performOpen(target, mode == .drive) { return fail(err) }
+        // Background opens without taking focus. Route subsequent keys to
+        // the launched app until the next click selects a target.
+        if mode == .background, case .app(let path) = target, held.isEmpty, let pid = runningPID(path) {
+            lastPID = pid
+        }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": kind])
     }
 

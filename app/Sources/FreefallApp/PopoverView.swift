@@ -35,6 +35,21 @@ struct PopoverView: View {
     }
 
     var statusText: (String, Color) {
+        if state.usesArk {
+            if state.needsTarget { return ("请选择应用", P.hold) }
+            if state.arkPermissionNote != nil { return ("待授权", P.hold) }
+            switch state.status {
+            case .off: return ("未连接", P.ink3)
+            case .connecting: return ("连接中", P.hold)
+            case .unreachable: return ("连接中断", P.cutaway)
+            case .connected:
+                if state.arkCaptureIssue != nil { return ("无画面", P.cutaway) }
+                if !state.arkFrameReady { return ("等待画面", P.hold) }
+                if state.listening { return ("录音中", P.canopy) }
+                if state.live && !state.liveReady { return ("语音连接中", P.hold) }
+                if state.menuBarActivity.displayLabel == .idle { return ("已就绪", P.landed) }
+            }
+        }
         switch state.status {
         case .off: return ("Not connected", P.ink3)
         case .connecting: return ("Connecting", P.hold)
@@ -51,13 +66,15 @@ struct PopoverView: View {
         return HStack(alignment: .top, spacing: 8) {
             if failed {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(P.cutaway)
-            } else {
+            } else if state.status == .connecting {
                 ProgressView().controlSize(.mini)
             }
             Text(note).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
-            if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
+            if state.needsTarget {
+                Button(state.usesArk ? "选择应用" : "Pick an app") { state.showSettings(.privacy) }.buttonStyle(LinkButton())
+            } else if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -102,14 +119,25 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
+            .disabled(state.live)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(Freefall.talkShortcut)")
-            TextField("Ask Freefall to do something", text: $state.draft)
+            TextField(state.usesArk ? "告诉豆包你要做什么" : "Ask Freefall to do something", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
                 .focused($askFocused)
-                .onSubmit { state.ask(state.draft) }
+                .onSubmit { askFocused = false; state.ask(state.draft) }
+            if state.usesArk {
+                Button {
+                    askFocused = false
+                    state.ask(state.draft)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 21))
+                }.buttonStyle(.plain).foregroundStyle(P.canopyDeep)
+                    .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("发送指令")
+            }
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)
@@ -122,15 +150,21 @@ struct PopoverView: View {
     /// shortcut that already existed), plus the instant commands.
     var talkHint: some View {
         HStack(spacing: 6) {
-            Text("Hold").font(T.caption).foregroundStyle(P.ink2)
-            Keycap(text: Freefall.talkShortcut)
-            Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
-            Spacer(minLength: 4)
-            Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
-                .help("Instant commands need no model: " + Freefall.instantExamples.joined(separator: ", "))
+            if state.usesArk {
+                Text(state.listening ? "再点麦克风，停止并发送" : "按住 ⌃ 空格说话")
+                    .font(T.caption).foregroundStyle(P.ink2)
+                Spacer(minLength: 4)
+                Button("共享设置") { state.showSettings(.privacy) }.buttonStyle(LinkButton())
+            } else {
+                Text("Hold").font(T.caption).foregroundStyle(P.ink2)
+                Keycap(text: Freefall.talkShortcut)
+                Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
+                Spacer(minLength: 4)
+                Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+                    .help("Instant commands need no model: " + Freefall.instantExamples.joined(separator: ", "))
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Talk shortcut: \(Freefall.talkShortcutWords), from any app")
+        .accessibilityElement(children: .contain)
     }
 
     /// Live: always-on voice + screen session (README: Live mode).
@@ -150,6 +184,7 @@ struct PopoverView: View {
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                .disabled(state.listening)
                 .accessibilityLabel("Live mode")
         }
     }
@@ -157,11 +192,16 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             liveToggle.padding(.bottom, 3)
-            ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
-            Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
-                 ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
-                 : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
-                .animation(Theme.Motion.snappy, value: state.mode)
+            if state.usesArk {
+                ArkModes(state: state)
+                Text(state.effectiveMode.arkHint).font(T.callout).foregroundStyle(P.ink2)
+            } else {
+                ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
+                Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
+                     ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
+                     : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
+                    .animation(Theme.Motion.snappy, value: state.mode)
+            }
         }
     }
 
@@ -243,10 +283,13 @@ struct PopoverView: View {
 
     var footer: some View {
         HStack(spacing: 14) {
-            Button("History", action: openHistory).buttonStyle(LinkButton())
-            Button("Settings", action: openSettings).buttonStyle(LinkButton())
+            if state.usesArk {
+                Button("显示浮窗") { state.releaseCommandFocus(); state.revealBar() }.buttonStyle(LinkButton())
+            }
+            Button(state.usesArk ? "历史记录" : "History", action: openHistory).buttonStyle(LinkButton())
+            Button(state.usesArk ? "设置" : "Settings", action: openSettings).buttonStyle(LinkButton())
             Spacer()
-            Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
+            Button(state.usesArk ? "退出" : "Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }
     }
 

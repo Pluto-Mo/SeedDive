@@ -99,7 +99,14 @@ public final class ClientSession {
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
     private let simulation = Executor(mode: .dryRun)
-    private var generation = UUID()
+    // halt invalidates the generation before it waits for the serial worker.
+    // Read it on that queue immediately before each action.
+    private let executionLock = NSLock()
+    private var _generation = UUID()
+    private var generation: UUID {
+        get { executionLock.withLock { _generation } }
+        set { executionLock.withLock { _generation = newValue } }
+    }
 
     func backend(for command: WireCommand) -> Executor? {
         guard !stopped else { return nil }
@@ -245,12 +252,35 @@ public final class ClientSession {
         Task {
             do { try await c.start() } catch {
                 await MainActor.run {
-                    self.capturing = false
-                    self.events.log("capture failed: \(error.localizedDescription)")
+                    self.captureStartFailed(c, error: error, permitted: ScreenCapturer.hasPermission)
                 }
             }
         }
         watchTargetApp()
+    }
+
+    private var lastCaptureFailure: String?
+
+    /// The socket can be healthy even when capture never produced a frame.
+    /// Keep system error text and private app names out of the overlay.
+    func captureStartFailed(_ source: ScreenCapturer, error: Error, permitted: Bool) {
+        guard capturer === source, !source.stopped else { return }
+        capturing = false
+        let cause = error as NSError
+        let message: String
+        if !permitted {
+            message = "Check Screen Recording permission"
+        } else if cause.domain == "Freefall", cause.code == 2 {
+            message = source.options.targetApp == nil ? "Choose an app to share" : "Show the shared app's window"
+        } else {
+            message = "Screen capture failed. Try reconnecting."
+        }
+        events.log("capture failed: \(cause.domain) (\(cause.code))")
+        // Launching any app can trigger a retry in Private mode.
+        guard lastCaptureFailure != message else { return }
+        lastCaptureFailure = message
+        overlay?.model.showError(message)
+        events.error(ErrorEvent(code: "capture_start", message: message))
     }
 
     /// False when target-app capture refused (app not on screen yet) or the
@@ -357,6 +387,7 @@ public final class ClientSession {
 
     func sendFrame(_ f: CapturedFrame) {
         guard connection.isOpen else { return }
+        lastCaptureFailure = nil
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
@@ -692,6 +723,7 @@ public final class ClientSession {
         let run = { [weak self] in
             guard let self, self.generation == ticket else { return }
             self.work.async {
+                guard self.generation == ticket else { return }
                 let out = backend.execute(command, mapping: mapping)
                 DispatchQueue.main.async {
                     if self.generation == ticket { self.finish(cmd, out) }
@@ -719,6 +751,7 @@ public final class ClientSession {
         let run = { [weak self] in
             guard let self, self.generation == ticket else { return }
             self.work.async {
+                guard self.generation == ticket else { return }
                 let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping)
                 DispatchQueue.main.async {
                     guard self.generation == ticket else { return }
@@ -781,6 +814,7 @@ public final class ClientSession {
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
+        generation = UUID()
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         if scope == .escape {
@@ -789,7 +823,6 @@ public final class ClientSession {
         }
         inFlight = nil
         busy = false
-        generation = UUID()
         let released = work.sync {
             simulation.releaseAll()
             return executor.releaseAll()

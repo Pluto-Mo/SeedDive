@@ -57,6 +57,22 @@ enum TaskBook {
         }
     }
 
+    /// A closed session cannot report its last task updates. Retire only
+    /// its unfinished records. Task IDs are reused by the next connection.
+    @discardableResult
+    static func retire(session: String?, in tasks: inout [TaskRecord], now: Date = Date()) -> Bool {
+        guard let session else { return false }
+        let prefix = run(session: session, task: "")
+        var changed = false
+        for i in tasks.indices where tasks[i].run?.hasPrefix(prefix) == true
+            && (tasks[i].state == "active" || tasks[i].state == "queued") {
+            tasks[i].state = "stopped"
+            tasks[i].ended = now
+            changed = true
+        }
+        return changed
+    }
+
     /// The active task of this session (never a stale record from history).
     static func activeIndex(session: String?, in tasks: [TaskRecord]) -> Int? {
         let prefix = run(session: session, task: "")
@@ -83,6 +99,31 @@ enum TaskBook {
 
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
 
+/// Scope pending user actions to one connection attempt. Replacing a mode
+/// or target revokes both unsubmitted text and delayed connect callbacks.
+struct AppSessionRequests {
+    private(set) var attempt = UUID()
+    private(set) var started = false
+    var text: [String] = []
+
+    mutating func begin() -> UUID {
+        started = true
+        attempt = UUID()
+        return attempt
+    }
+
+    mutating func revoke() {
+        attempt = UUID()
+        text.removeAll()
+    }
+
+    mutating func take(ready: Bool) -> [String] {
+        guard ready else { return [] }
+        defer { text.removeAll() }
+        return text
+    }
+}
+
 /// The brain uses Listening between tasks even when the client microphone is closed.
 struct MenuBarActivity {
     let label: BuddyState
@@ -98,6 +139,26 @@ struct MenuBarActivity {
     }
 }
 
+/// Text and read-only guidance do not need permission to use the microphone.
+enum ArkAccess {
+    static func microphoneReady(status: ConnectionStatus, sessionStarted: Bool, needsFrame: Bool, frameReady: Bool) -> Bool {
+        status == .connected && sessionStarted && (!needsFrame || frameReady)
+    }
+
+    static func needsTarget(_ capture: CaptureMode, app: String?) -> Bool {
+        capture == .app && (app?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    static func missing(screen: Bool, accessibility: Bool, microphone: Bool,
+                        mode: InputMode, voice: Bool) -> String? {
+        var names: [String] = []
+        if !screen { names.append("屏幕录制") }
+        if (mode == .background || mode == .drive) && !accessibility { names.append("辅助功能") }
+        if voice && !microphone { names.append("麦克风") }
+        return names.isEmpty ? nil : "请先允许" + names.joined(separator: "、") + "。"
+    }
+}
+
 /// App-wide state. Settings persist in UserDefaults, history in Application
 /// Support, API keys in the Keychain (never in files).
 final class AppState: ObservableObject {
@@ -106,12 +167,7 @@ final class AppState: ObservableObject {
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
-            if mode != oldValue, let active = session {
-                if singleProvider && live { endLive(notify: true) }
-                active.close()
-                session = nil
-                status = .off
-            }
+            if mode != oldValue { changeSession() }
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
@@ -121,16 +177,12 @@ final class AppState: ObservableObject {
             // A previous provider must not keep the microphone or screen while
             // a different provider or its disclosure is being configured.
             if oldValue != provider, singleProvider || BrainLaunch.provider(named: oldValue).singleProvider {
-                connectionAttempt = UUID()
-                if live { endLive(notify: true) }
-                wantsLive = false
-                liveDetail = nil
-                if listening { listening = false; mic.onChunk = nil; mic.stop() }
-                session?.stopSpeaking()
-                session?.close()
-                session = nil
-                pendingText.removeAll()
-                status = .off
+                barDetail = ""
+                arkPermissionNote = nil
+                arkCaptureIssue = nil
+                arkFrameReady = false
+                hideBar()
+                revokeSession()
             }
         }
     }
@@ -168,6 +220,56 @@ final class AppState: ObservableObject {
     @Published var needsDisclosure = false
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
+    var releaseCommandFocus: () -> Void = {}
+    var showSettings: (SettingsView.Pane) -> Void = { _ in }
+    @Published var settingsPane: SettingsView.Pane? = .general
+    var showBar: () -> Void = {}
+    var hideBar: () -> Void = {}
+    @Published var barDetail = ""
+    @Published var barHidden = false
+    @Published var arkPermissionNote: String?
+    @Published var arkCaptureIssue: String?
+    @Published var arkFrameReady = false
+
+    /// Never queue an operation behind a permission prompt, or start a mic
+    /// merely because a system dialog was approved after a key release.
+    func arkReady(voice: Bool) -> Bool {
+        guard usesArk else { return true }
+        arkPermissionNote = ArkAccess.missing(screen: CGPreflightScreenCaptureAccess(),
+            accessibility: AXIsProcessTrusted(), microphone: MicStreamer.permission == .authorized,
+            mode: effectiveMode, voice: voice)
+        guard let message = arkPermissionNote else { return true }
+        wantsLive = false
+        if live { endLive(notify: true) }
+        if listening { listening = false; mic.onChunk = nil; mic.stop() }
+        failPending(message)
+        barDetail = message
+        if session == nil { status = .off }
+        revealBar()
+        showDisclosure()
+        return false
+    }
+
+    func retryArkAccess() {
+        guard usesArk else { return }
+        wantsLive = false
+        arkPermissionNote = nil
+        liveDetail = nil
+        barDetail = ""
+        connect()
+    }
+
+    func minimizeBar() {
+        stop()
+        barHidden = true
+        hideBar()
+    }
+
+    func revealBar() {
+        guard usesArk else { return }
+        barHidden = false
+        showBar()
+    }
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -203,6 +305,7 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     @Published var listening = false
     @Published var live = false
+    @Published var liveReady = false
     @Published var liveDetail: String?
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
@@ -217,7 +320,11 @@ final class AppState: ObservableObject {
     let defaults = UserDefaults.standard
     let overlay = OverlayController()
     let brain = BrainProcess()
-    var pendingText: [String] = []
+    private var requests = AppSessionRequests()
+    private var pendingText: [String] {
+        get { requests.text }
+        set { requests.text = newValue }
+    }
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
@@ -228,7 +335,8 @@ final class AppState: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        let savedMode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
+        mode = savedMode == .drive && !d.bool(forKey: "driveConsent") ? .background : savedMode
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? BrainLaunch.provider(named: d.string(forKey: "provider") ?? "OpenAI").defaultModel
@@ -301,8 +409,17 @@ final class AppState: ObservableObject {
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive)
+        if usesArk {
+            if needsTarget { return "尚未选择共享应用。" }
+            let scope = captureMode == .app ? "仅限 \(sharedApp ?? "") 的窗口与控件" : "当前显示器画面与控件"
+            let audio = live ? "连续语音已开，停顿后按句发送" : listening ? "录音中，结束后发送" : "麦克风已关"
+            if status != .connected || !arkFrameReady {
+                return "\(scope) · 等待画面 · \(audio)"
+            }
+            return "\(scope) · 任务发给火山方舟 · \(audio)"
+        }
+        return Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+                                    active: menuBarActivity.isActive)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
@@ -314,10 +431,63 @@ final class AppState: ObservableObject {
         return Array(Set(names)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    /// A capture change takes effect on a fresh session.
+    var needsTarget: Bool { ArkAccess.needsTarget(captureMode, app: sharedApp) }
+
+    /// Break the old connection before starting a new one. A partial
+    /// utterance must not be completed against the next target.
+    private func silenceInput() {
+        mic.onChunk = nil
+        mic.onLevel = nil
+        mic.stop()
+        listening = false
+        live = false
+        liveReady = false
+        wantsLive = false
+        liveDetail = nil
+        overlay.model.setMicLevel(0)
+    }
+
+    private func retireTasks() {
+        if brainSession != nil, TaskBook.retire(session: brainSession, in: &tasks) { HistoryStore.save(tasks) }
+        brainSession = nil
+        confirmStarted.removeAll()
+    }
+
+    private func revokeSession() {
+        requests.revoke()
+        let previous = session
+        session = nil
+        silenceInput()
+        previous?.userStop()
+        previous?.close()
+        retireTasks()
+        if demo == .running {
+            demo = .failed("Session changed")
+            forcedMode = nil
+        }
+        arkFrameReady = false
+        arkCaptureIssue = nil
+        arkPermissionNote = nil
+        barDetail = ""
+        brainNote = nil
+        label = .idle
+        status = .off
+        overlay.model.bubble = nil
+        overlay.model.clearInk()
+        overlay.model.set(state: .idle)
+    }
+
+    /// Never start a connection from a settings edit during onboarding.
+    /// Reconnect after an empty Private selection once an app is chosen.
+    private func changeSession() {
+        guard requests.started || !pendingText.isEmpty || wantsLive else { return }
+        let reconnect = requests.started && onboarded
+        revokeSession()
+        if reconnect && disclosureAccepted { connect() }
+    }
+
     func captureChanged(_ changed: Bool) {
-        guard changed, session != nil else { return }
-        connect()
+        if changed { changeSession() }
     }
 
     func acceptDisclosure() {
@@ -326,10 +496,16 @@ final class AppState: ObservableObject {
         consent.accept(shownRecipients)
         needsDisclosure = false
         wantsLive = false
-        if liveWanted {
-            setLive(true)  // connects too when needed
-        } else if wanted || !pendingText.isEmpty || demo == .running {
-            connect()
+        let ticket = requests.attempt
+        // Let the disclosure window close before requesting a permission
+        // or showing it again with a different set of controls.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.requests.attempt == ticket else { return }
+            if liveWanted {
+                self.setLive(true)
+            } else if wanted || !self.pendingText.isEmpty || self.demo == .running {
+                self.connect()
+            }
         }
     }
 
@@ -340,8 +516,12 @@ final class AppState: ObservableObject {
     }
 
     var menuBarTitle: String {
-        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                                active: menuBarActivity.isActive)
+        if usesArk {
+            let scope = captureMode == .app ? (sharedApp ?? "待选择") : "全屏"
+            return "\(scope) · 豆包" + (live || listening ? " · 麦开" : "")
+        }
+        return Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+                                       active: menuBarActivity.isActive)
     }
 
     /// What the session gets: Demo forces dry run whatever the mode switch says.
@@ -375,20 +555,37 @@ final class AppState: ObservableObject {
 
     // MARK: - Session
 
-    private var connectionAttempt = UUID()
-
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
-        let attempt = UUID()
-        connectionAttempt = attempt
-        session?.close()
-        session = nil
+        let attempt = requests.begin()
+        if let previous = session {
+            session = nil
+            silenceInput()
+            previous.userStop()
+            previous.close()
+            retireTasks()
+            label = .idle
+        }
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {
             status = .off
             needsDisclosure = true
             showDisclosure()
             return
+        }
+        if needsTarget {
+            let message = usesArk ? "请在共享设置中选择一个应用。" : "Choose an app to share in Privacy settings."
+            arkFrameReady = false
+            brainNote = message
+            status = .off
+            failPending(message)
+            if usesArk && !barHidden { showBar() }
+            return
+        }
+        if usesArk {
+            arkFrameReady = false
+            arkCaptureIssue = nil
+            guard arkReady(voice: live) else { return }
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
             let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
@@ -407,7 +604,7 @@ final class AppState: ObservableObject {
         let accounts = keyAccountsForBrain
         brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, keys: { KeychainStore.keys(for: accounts) }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
-            guard let self, self.connectionAttempt == attempt else { return }
+            guard let self, self.requests.attempt == attempt else { return }
             switch outcome {
             case .started:
                 self.brainNote = nil
@@ -442,6 +639,9 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        // Keep an unsent first request editable. It is never retried
+        // automatically, nor restored when the mode or target changes.
+        if usesArk, demo != .running, draft.isEmpty, let text = pendingText.first { draft = text }
         pendingText.removeAll()
         if demo == .running {
             demo = .failed(why)
@@ -471,22 +671,37 @@ final class AppState: ObservableObject {
         s.events.connected = { [weak self, weak s] c in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
+            if self.usesArk && !self.barHidden && self.onboarded { self.showBar() }
             self.brainSession = c.session
-            let queued = self.pendingText
-            self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0) }
-            if self.live { s.startLive(provider: self.selectedLiveProvider) }  // a reconnect keeps Live on
+            self.sendPending(on: s)
+            if self.usesArk {
+                // A minimized or unavailable window can leave a healthy
+                // socket without frames. Never replay a request much later.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak s] in
+                    guard let self, let s, self.session === s, self.status == .connected,
+                          !self.arkFrameReady, self.arkCaptureIssue == nil else { return }
+                    let reason = "尚未收到画面，请显示共享窗口后重连。"
+                    self.arkCaptureIssue = reason
+                    self.failPending(reason)
+                }
+            }
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
+            self.session = nil
+            self.silenceInput()
+            self.retireTasks()
+            self.arkFrameReady = false
+            self.label = .idle
             self.status = .unreachable(why)
             if self.singleProvider { self.brainNote = why }
             self.failPending(why)
-            if self.live { self.endLive(notify: false) }
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
+            if l.on && !self.live { s.stopLive(); return }
+            self.liveReady = l.on
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if l.on && self.usesArk { self.liveDetail = "正在听 · 停顿后发送，开口可打断" }
             if !l.on && self.live { self.endLive(notify: false) }
@@ -497,26 +712,91 @@ final class AppState: ObservableObject {
                 if let error = self.liveDetail { self.overlay.model.showError(error) }
             }
         }
-        s.events.say = { [weak self] text in self?.demoSaid = text }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
-        s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
-        s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.say = { [weak self, weak s] text in
+            guard let self, let s, self.session === s else { return }
+            self.demoSaid = text
+            if self.usesArk { self.barDetail = text }
+        }
+        s.events.liveTranscript = { [weak self, weak s] transcript in
+            guard let self, let s, self.session === s, self.usesArk, self.live else { return }
+            self.barDetail = transcript.text
+        }
+        s.events.liveActivity = { [weak self, weak s] activity in
+            guard let self, let s, self.session === s, self.usesArk, self.live, activity.who == "user" else { return }
+            self.barDetail = activity.active ? "正在听你说…" : "正在理解语音和当前画面…"
+        }
+        s.events.frame = { [weak self, weak s] _ in
+            guard let self, let s, self.session === s, self.usesArk, !self.arkFrameReady else { return }
+            self.arkCaptureIssue = nil
+            self.arkFrameReady = true
+            self.sendPending(on: s)
+        }
+        s.events.error = { [weak self, weak s] error in
+            guard let self, let s, self.session === s, self.usesArk else { return }
+            if error.code == "capture_start" {
+                self.arkFrameReady = false
+                if self.live { self.endLive(notify: true) }
+                if self.listening { self.silenceInput(); s.userStop() }
+                self.failPending(error.message)
+                self.arkCaptureIssue = !CGPreflightScreenCaptureAccess()
+                    ? "请允许屏幕录制，再重新打开 Freefall。"
+                    : self.captureMode == .app ? "请让共享应用的窗口显示在当前桌面，再点重连。" : "屏幕录制启动失败，请重连。"
+            } else {
+                self.barDetail = error.message
+            }
+        }
+        s.events.label = { [weak self, weak s] l in
+            guard let self, let s, self.session === s else { return }
+            self.label = BuddyState(label: l.label)
+        }
+        s.events.task = { [weak self, weak s] t in
+            guard let self, let s, self.session === s else { return }
+            self.taskUpdated(t)
+        }
+        s.events.commandDone = { [weak self, weak s] c, out in
+            guard let self, let s, self.session === s else { return }
+            self.commandDone(c, out)
+        }
+        s.events.clock = { [weak self, weak s] c in
+            guard let self, let s, self.session === s else { return }
+            self.clock(c)
+        }
         s.events.log = { NSLog("Freefall: %@", $0) }
         status = .connecting
         session = s
         s.start()
     }
 
+    private func sendPending(on active: ClientSession) {
+        guard session === active, status == .connected else { return }
+        for text in requests.take(ready: !usesArk || arkFrameReady) { active.sendText(text) }
+    }
+
     func ask(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        if let session, status == .connected, disclosureAccepted {
+        if needsTarget { showSettings(.privacy); return }
+        if usesArk {
+            guard !disclosureAccepted || arkReady(voice: false) else { return }
+            guard arkCaptureIssue == nil else { return }
+            session?.stopSpeaking()
+            barDetail = t
+            liveDetail = live ? liveDetail : nil
+        }
+        releaseCommandFocus()
+        if let session, status == .connected, disclosureAccepted, !usesArk || arkFrameReady {
             session.sendText(t)  // also resumes input after a stop
         } else {
             // Sent once the session is up (the brain may take a few seconds to start).
+            if usesArk && !pendingText.isEmpty {
+                barDetail = "已有一条指令等待连接，请稍后再发送。"
+                return
+            }
             pendingText.append(t)
-            if status != .connecting { connect() }
+            if status != .connecting && (status != .connected || session == nil || !disclosureAccepted) {
+                connect()
+                if pendingText.isEmpty && status != .connected { return }
+            }
         }
         draft = ""
     }
@@ -572,8 +852,42 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
-        pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        pendingText.removeAll()
+        if live { endLive(notify: true) } else { silenceInput() }
+        if usesArk { barDetail = "已停止。可以输入新指令或重新开启语音。" }
         session?.userStop()
+    }
+
+    /// Recording is initiated only by the user's current gesture. In
+    /// particular a release during startup cannot send an empty utterance.
+    private func readyForVoice() -> ClientSession? {
+        guard !needsTarget else { showSettings(.privacy); return nil }
+        guard arkReady(voice: true) else { return nil }
+        if let session, ArkAccess.microphoneReady(status: status, sessionStarted: session.sessionID != nil,
+                                                  needsFrame: usesArk, frameReady: arkFrameReady) {
+            return session
+        }
+        if status != .connecting && (status != .connected || arkCaptureIssue != nil) { connect() }
+        let note = singleProvider ? "尚未就绪，本次没有录音。连接并收到画面后请重试。" : "Not recording. Try again when ready."
+        if usesArk { barDetail = note }
+        overlay.model.showError(note)
+        return nil
+    }
+
+    /// Bind microphone delivery to this exact session. stop() may flush
+    /// a tail chunk, which must never cross a switch of app or input mode.
+    private func bindMicrophone(to active: ClientSession) {
+        mic.onLevel = { [weak self, weak active] level in
+            DispatchQueue.main.async {
+                guard let self, let active, self.session === active, self.live || self.listening else { return }
+                self.overlay.model.setMicLevel(level)
+            }
+        }
+        mic.onChunk = { [weak self, weak active] data in
+            guard let self, let active, self.session === active, self.listening || self.live else { return }
+            self.audioSeq &+= 1
+            active.sendAudio(data, seq: self.audioSeq)
+        }
     }
 
     // MARK: - Live
@@ -582,7 +896,13 @@ final class AppState: ObservableObject {
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
         if on == live { return }
-        if !on { wantsLive = false; endLive(notify: true); return }
+        if !on {
+            releaseCommandFocus()
+            wantsLive = false
+            endLive(notify: true)
+            return
+        }
+        if usesArk { barDetail = ""; revealBar() }
         // The Live model's company must be in what the user accepted; if it
         // is new, ask first (accepting turns Live on). No audio or frame before.
         guard consent.covers(recipients(includeLive: true)) else {
@@ -591,35 +911,34 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        guard let active = readyForVoice() else { return }
         if singleProvider && autoStartBrain && BrainLaunch.localEndpoint(brainURL) != nil && missingKey != nil {
             liveDetail = "请先在 Models 中保存" + keyTitle + "密钥。"
             return
         }
-        if listening { stopListening() }
-        session?.stopSpeaking()
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
+        if listening { return }  // finish or cancel push-to-talk explicitly first
+        releaseCommandFocus()
+        active.stopSpeaking()
+        bindMicrophone(to: active)
         do { try mic.start(voiceProcessing: usesArk) } catch {
             if usesArk { liveDetail = "无法启动麦克风，请检查录音授权和输入设备。" }
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError((error as? MicStreamer.StartError)?.message ?? "Microphone unavailable")
             return
         }
         live = true
+        liveReady = false
         liveDetail = singleProvider ? "正在连接…" : "Starting"
-        if let session, status == .connected { session.startLive(provider: selectedLiveProvider) } else if status != .connecting { connect() }
+        active.startLive(provider: selectedLiveProvider)
         overlay.model.set(state: .listening)
     }
 
     func endLive(notify: Bool) {
         guard live else { return }
-        live = false
-        liveDetail = nil
-        mic.stop()
-        if usesArk { session?.stopSpeaking() }
+        silenceInput()
+        if usesArk {
+            session?.stopSpeaking()
+            barDetail = "连续语音已关。按住 ⌃ 空格说一句，或输入文字。"
+        }
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
@@ -629,35 +948,46 @@ final class AppState: ObservableObject {
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Freefall at once
         guard !listening, !live else { return }
+        if usesArk { revealBar() }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
+        guard let active = readyForVoice() else { return }
+        if usesArk { liveDetail = nil; barDetail = "正在录音。松开快捷键，或点击停止录音并发送。" }
+        active.resumeInput()
+        bindMicrophone(to: active)
         do {
             try mic.start()
             listening = true
             overlay.model.set(state: .listening)
         } catch {
-            overlay.model.showError("Microphone unavailable")
+            if usesArk { barDetail = "无法启动麦克风，请检查录音授权和输入设备。" }
+            overlay.model.showError((error as? MicStreamer.StartError)?.message ?? "Microphone unavailable")
         }
     }
 
     func stopListening() {
         guard listening, !live else { return }
+        guard let active = session, status == .connected, active.sessionID != nil else {
+            silenceInput()
+            if usesArk { barDetail = "连接已中断，录音未发送。" }
+            return
+        }
+        releaseCommandFocus()
         mic.stop()
+        mic.onChunk = nil
+        mic.onLevel = nil
         listening = false
-        session?.endAudio()
+        if usesArk { barDetail = "正在理解语音…" }
+        active.endAudio()
         overlay.model.set(state: .thinking)
     }
 
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if usesArk && t.state == "active" { barDetail = t.title }
+        if usesArk && t.state == "done" && effectiveMode == .dryRun && barDetail == t.title {
+            barDetail = "预演结束，没有实际点击或输入。"
+        }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         HistoryStore.save(tasks)
         demoProgress(t)

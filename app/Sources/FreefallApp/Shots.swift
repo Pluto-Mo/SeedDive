@@ -17,6 +17,17 @@ enum Shots {
         let state = sample()
         let w: NSWindow
         switch name {
+        case "ark-bar":
+            state.provider = Doubao.name
+            state.model = Doubao.model
+            state.status = .connected
+            state.label = .idle
+            state.privateApp = "FixtureApp"
+            state.captureMode = .app
+            state.arkFrameReady = true
+            state.barDetail = "已打开第二条搜索结果“苹果 result 2”。"
+            w = ArkPanel(state: state, hide: {}, settings: {})
+            w.sharingType = .readOnly  // synthetic --shot window only
         case "popover":
             let host = NSHostingView(rootView: PopoverView(state: state)
                 .background(P.surface)

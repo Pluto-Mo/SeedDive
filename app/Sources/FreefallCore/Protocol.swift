@@ -486,11 +486,16 @@ public struct ClockReport: Codable, Equatable, Sendable {
 public struct ErrorEvent: Codable, Equatable, Sendable {
     public var code: String
     public var message: String
+
+    public init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
 }
 
 public enum Freefall {
-    public static let version = "0.2.0"
-    public static let clientName = "Freefall.app/0.2"
+    public static let version = "0.5.0"
+    public static let clientName = "Freefall.app/0.5"
     /// Value put in kCGEventSourceUserData on every event Freefall posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE

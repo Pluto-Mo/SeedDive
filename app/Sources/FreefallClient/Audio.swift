@@ -140,8 +140,35 @@ public final class MicStreamer {
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
+    public enum StartError: Error {
+        case requested, permission, device
+
+        public var message: String {
+            switch self {
+            case .requested: return "Allow microphone access, then try again"
+            case .permission: return "Check Microphone in Privacy settings"
+            case .device: return "Check the selected microphone"
+            }
+        }
+    }
+
+    /// An engine can start with silent buffers while access is missing.
+    /// A late grant must never open the mic after the user released the key.
+    static func requireAccess(_ status: AVAuthorizationStatus, request: () -> Void) throws {
+        switch status {
+        case .authorized: return
+        case .notDetermined:
+            request()
+            throw StartError.requested
+        default: throw StartError.permission
+        }
+    }
+
     public func start(voiceProcessing: Bool = false) throws {
         guard !running else { return }
+        try Self.requireAccess(Self.permission) {
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        }
         let input = engine.inputNode
         if input.isVoiceProcessingEnabled != voiceProcessing {
             // Some audio devices don't support voice processing. Preserve the
@@ -149,17 +176,24 @@ public final class MicStreamer {
             try? input.setVoiceProcessingEnabled(voiceProcessing)
         }
         let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0, let conversion = PCMConverter(from: fmt) else {
-            throw NSError(domain: "Freefall.Audio", code: 1)
+        guard fmt.sampleRate.isFinite, fmt.sampleRate > 0, fmt.channelCount > 0, let conversion = PCMConverter(from: fmt) else {
+            throw StartError.device
         }
         converter = conversion
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
+        try startAfterTap(start: { try engine.start() }, remove: { input.removeTap(onBus: 0) })
+    }
+
+    /// If startup throws, stop() would skip cleanup because running is still
+    /// false. Leaving the tap installed prevents the next attempt on this bus.
+    func startAfterTap(start: () throws -> Void, remove: () -> Void) throws {
         do {
-            try engine.start()
+            try start()
             running = true
         } catch {
-            input.removeTap(onBus: 0)
+            remove()
             converter = nil
+            chunker = PCMChunker()
             throw error
         }
     }

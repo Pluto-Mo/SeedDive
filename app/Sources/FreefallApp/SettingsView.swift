@@ -21,12 +21,11 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
-    @State var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
 
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { p in
+            List(Pane.allCases, selection: $state.settingsPane) { p in
                 Label {
                     Text(p.rawValue).font(T.body)
                 } icon: {
@@ -39,7 +38,7 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(170)
         } detail: {
             Group {
-                switch pane ?? .general {
+                switch state.settingsPane ?? .general {
                 case .general: general
                 case .models: models
                 case .safety: safety
@@ -52,7 +51,7 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
+                Text((state.settingsPane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 14)
             }
@@ -65,7 +64,11 @@ struct SettingsView: View {
         Form {
             Section(header: FormHeader("Behaviour")) {
                 LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                    if state.usesArk {
+                        ArkModes(state: state).frame(width: 320)
+                    } else {
+                        ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -98,8 +101,9 @@ struct SettingsView: View {
             }
             Toggle(isOn: $state.driveConsent) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow Drive mode")
-                    Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
+                    Text(state.usesArk ? "允许前台控制（Drive）" : "Allow Drive mode")
+                    Text(state.usesArk ? "允许后仍需手动选择前台模式。它会操作真实键鼠，连按两次 Esc 停止。" :
+                         "Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
@@ -223,21 +227,30 @@ struct SettingsView: View {
     var privacy: some View {
         Form {
             Section(header: FormHeader("What leaves your Mac")) {
-                Picker("Share", selection: $state.captureMode) {
-                    Text("Whole screen").tag(CaptureMode.screen)
-                    Text("Private mode: one app").tag(CaptureMode.app)
+                Picker(state.usesArk ? "共享范围" : "Share", selection: $state.captureMode) {
+                    Text(state.usesArk ? "整个屏幕" : "Whole screen").tag(CaptureMode.screen)
+                    Text(state.usesArk ? "仅一个应用" : "Private mode: one app").tag(CaptureMode.app)
                 }
                 if state.captureMode == .app {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
+                    Picker(state.usesArk ? "共享与操作目标" : "App to share", selection: $state.privateApp) {
+                        Text(state.usesArk ? "请选择应用" : "Pick an app").tag("")
                         ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
                     }
                 }
-                Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
-                Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
-                     : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
-                    .font(T.callout).foregroundStyle(P.ink2)
+                if state.usesArk {
+                    Text(state.captureMode == .screen
+                         ? "会共享当前显示器画面，可能包含其他窗口。要限制操作范围，请选“仅一个应用”。"
+                         : "先打开目标应用并显示窗口，再在上方选择它。只共享该应用的窗口和控件，指令也限定在该应用内。要操作另一个应用，请在这里更换目标。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Text("更换范围或目标将停止当前任务并关闭麦克风。请在画面就绪后重新发出指令。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else {
+                    Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
+                    Text(state.captureMode == .screen
+                         ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
+                         : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
