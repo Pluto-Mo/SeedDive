@@ -44,12 +44,18 @@ class EnergyVAD:
     def _t(self) -> float:
         return self._total_samples / self.rate
 
-    def feed(self, pcm: bytes) -> list[VADEvent]:
+    @property
+    def paused(self) -> bool:
+        """A complete pause, even when a length cutoff closed the last utterance."""
+        return self._silent_samples * 1000 >= self.hangover_ms * self.rate
+
+    def feed(self, pcm: bytes, *, partials: bool = True) -> list[VADEvent]:
         # Count PCM16 samples so fractional milliseconds survive across chunks.
         samples = len(pcm) // 2
         self._total_samples += samples
         db = rms_dbfs(pcm)
         voiced = db > max(self.min_db, self.noise_db + self.margin_db)
+        self._silent_samples = 0 if voiced else self._silent_samples + samples
         if not voiced and not self._active:
             self.noise_db = 0.95 * self.noise_db + 0.05 * db
         out: list[VADEvent] = []
@@ -63,12 +69,9 @@ class EnergyVAD:
                 out.append(VADEvent("start", t=self._t))
             return out
         self._buf.extend(pcm)
-        self._silent_samples = 0 if voiced else self._silent_samples + samples
-        out.append(VADEvent("speech", bytes(self._buf), self._t))
-        if (
-            self._silent_samples * 1000 >= self.hangover_ms * self.rate
-            or len(self._buf) / 2 / self.rate >= self.max_utterance_s
-        ):
+        if partials:
+            out.append(VADEvent("speech", bytes(self._buf), self._t))
+        if self.paused or len(self._buf) / 2 / self.rate >= self.max_utterance_s:
             out.append(VADEvent("end", bytes(self._buf), self._t))
             self._active = False
             self._voiced_samples = 0

@@ -58,7 +58,7 @@ class ArkConversation:
         while len(self.partial) >= n:
             block = bytes(self.partial[:n])
             del self.partial[:n]
-            for event in self.vad.feed(block):
+            for event in self.vad.feed(block, partials=False):
                 if event.kind == "start":
                     self.speaking = True
                     if not self.discard:
@@ -68,12 +68,29 @@ class ArkConversation:
                 self.speaking = False
                 too_long = len(event.pcm) >= self.rate * 2 * self.max_seconds
                 ignore = self.discard or too_long or self.s.stopping
+                if too_long and not self.discard and not self.s.stopping:
+                    notice = asyncio.create_task(self._length_notice(self.generation, self.ready))
+                    self.transitions.add(notice)
+                    notice.add_done_callback(self.transitions.discard)
                 # A 30-second cutoff is not an utterance boundary. Discard
                 # the rest of that sentence up to a real pause.
                 self.discard = too_long
                 if not ignore:
                     self.turn = asyncio.create_task(self._turn(event.pcm, self.generation, self.ready,
                                                               self.epoch, self.mode))
+            # After a forced cutoff, a pause alone doesn't produce another
+            # VAD end event. Don't throw away the next complete request.
+            if self.discard and self.vad.paused:
+                self.discard = False
+
+    async def _length_notice(self, generation, ready):
+        if ready is not None:
+            await asyncio.shield(ready)
+        if self._current(generation):
+            await self.s.emit("live.activity", who="user", active=False)
+        if self._current(generation):
+            await self.s.emit("error", code="ark_too_long",
+                              message=f"单次语音已达 {self.max_seconds} 秒，未发送。请停顿后分成短句重说。")
 
     def _begin(self):
         # Invalidate now, even when the peer is slow to acknowledge HTTP
@@ -184,7 +201,7 @@ class ArkConversation:
     def cancel_tools(self):
         self.generation += 1
         self.first_plan = None
-        if self.speaking and not self.closed:
+        if (self.speaking or self.discard) and not self.closed:
             # Don't let the remainder of an interrupted sentence become a
             # fresh command, e.g. losing the word "don't" before a click.
             self.discard = True

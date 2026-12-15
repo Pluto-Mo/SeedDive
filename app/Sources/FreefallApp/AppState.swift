@@ -99,6 +99,16 @@ enum TaskBook {
 
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
 
+enum ArkSpeechCaption {
+    static let listening = "正在听你说…"
+    static let recognizing = "正在理解语音和当前画面…"
+
+    /// An echo or a conversation in the room may intentionally have no transcript.
+    static func afterListeningResumes(_ text: String) -> String {
+        text == listening || text == recognizing ? "" : text
+    }
+}
+
 /// Scope pending user actions to one connection attempt. Replacing a mode
 /// or target revokes both unsubmitted text and delayed connect callbacks.
 struct AppSessionRequests {
@@ -742,7 +752,7 @@ final class AppState: ObservableObject {
         }
         s.events.liveActivity = { [weak self, weak s] activity in
             guard let self, let s, self.session === s, self.usesArk, self.live, activity.who == "user" else { return }
-            self.barDetail = activity.active ? "正在听你说…" : "正在理解语音和当前画面…"
+            self.barDetail = activity.active ? ArkSpeechCaption.listening : ArkSpeechCaption.recognizing
         }
         s.events.frame = { [weak self, weak s] _ in
             guard let self, let s, self.session === s, self.usesArk, !self.arkFrameReady else { return }
@@ -781,6 +791,9 @@ final class AppState: ObservableObject {
         s.events.label = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.label = BuddyState(label: l.label)
+            if self.usesArk && self.live && l.label == "Listening" {
+                self.barDetail = ArkSpeechCaption.afterListeningResumes(self.barDetail)
+            }
             if self.usesArk && l.label == "Paused" {
                 self.barDetail = self.live ? "本轮操作已暂停，语音仍开启。请说新指令。" : "操作已暂停，可以发送新指令。"
             }

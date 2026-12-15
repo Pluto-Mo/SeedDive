@@ -181,3 +181,30 @@ def test_no_speech_echo_or_unrelated_task_cancellation(monkeypatch):
         finally:
             await s.close()
     asyncio.run(run())
+
+
+def test_after_the_audio_limit_the_next_whole_sentence_is_accepted(monkeypatch):
+    async def run(tail):
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="停止")
+        try:
+            packets(a, VOICE, a.max_seconds * 25)
+            packets(a, VOICE, tail)
+            packets(a, SILENCE, 20)
+            await asyncio.gather(*tuple(a.transitions))
+            assert not a.backend.transcribe.called
+            assert not a.discard
+            notices = [c for c in s.emit.await_args_list
+                       if c.args == ("error",) and c.kwargs["code"] == "ark_too_long"]
+            assert len(notices) == 1
+            frame(s)
+            phrase(a)
+            assert a.turn is not None
+            await a.turn
+            assert a.backend.transcribe.await_count == 1 and s.live is a
+            assert s.job is None
+        finally:
+            await s.close()
+
+    for tail in (0, 2, 25, 750):
+        asyncio.run(run(tail))

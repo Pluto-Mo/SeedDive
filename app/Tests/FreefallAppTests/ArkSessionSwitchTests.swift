@@ -39,6 +39,14 @@ import Testing
         #expect(!ArkAccess.needsTarget(.screen, app: nil))
     }
 
+    @Test func discardedVoiceLeavesNoPermanentProgressText() {
+        #expect(ArkSpeechCaption.afterListeningResumes(ArkSpeechCaption.listening).isEmpty)
+        #expect(ArkSpeechCaption.afterListeningResumes(ArkSpeechCaption.recognizing).isEmpty)
+        for result in ["已打开第二项", "单次语音过长，请分成短句重说。"] {
+            #expect(ArkSpeechCaption.afterListeningResumes(result) == result)
+        }
+    }
+
     @Test func delayedStartupCanExpireOnlyTheOriginalUnsentRequest() {
         var requests = AppSessionRequests()
         requests.text.append("点击搜索")
