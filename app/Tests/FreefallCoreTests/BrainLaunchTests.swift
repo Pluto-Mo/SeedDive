@@ -9,8 +9,28 @@ import Testing
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
-        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
+        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DASHSCOPE_API_KEY"])
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
+    }
+
+    @Test func qwenChinaUsesOneKeyAndNoInheritedEndpoints() {
+        let planner = BrainLaunch.spec(provider: "Qwen (China)", model: "")
+        #expect(planner == "bailian:qwen3-vl-plus")
+        #expect(BrainLaunch.provider(named: "Qwen (China)").keyAccount == "DASHSCOPE_API_KEY")
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Qwen (China)", liveProvider: LiveProviders.appDefault) == ["DASHSCOPE_API_KEY"])
+        let inherited = ["PATH": "/usr/bin", "OPENAI_API_KEY": "other", "DASHSCOPE_API_KEY": "old",
+                         "FREEFALL_BAILIAN_PLATFORM": "beijing", "FREEFALL_BAILIAN_WORKSPACE": "discard",
+                         "FREEFALL_BAILIAN_BASE_URL": "https://unexpected.invalid/", "FREEFALL_LIVE_PROVIDER": "fake:fixture"]
+        let env = BrainLaunch.childEnvironment(base: inherited, keys: ["DASHSCOPE_API_KEY": "new", "GEMINI_API_KEY": "other"],
+                                               providerSpec: planner)
+        #expect(env["FREEFALL_BAILIAN_PLATFORM"] == "qianwen")
+        #expect(env["DASHSCOPE_API_KEY"] == "new" && env["FREEFALL_APP_KEYS"] == "DASHSCOPE_API_KEY")
+        #expect(env["OPENAI_API_KEY"] == nil && env["GEMINI_API_KEY"] == nil)
+        #expect(env["FREEFALL_BAILIAN_WORKSPACE"] == nil && env["FREEFALL_BAILIAN_BASE_URL"] == nil)
+        #expect(env["FREEFALL_LIVE_PROVIDER"] == nil && env["PATH"] == "/usr/bin")
+        #expect(env["FREEFALL_EXIT_WITH_APP"] == "1")
+        let other = BrainLaunch.childEnvironment(base: inherited, keys: [:], providerSpec: "openai:model")
+        #expect(other["OPENAI_API_KEY"] == "other" && other["FREEFALL_BAILIAN_PLATFORM"] == "beijing")
     }
 
     @Test func brainGetsTheSelectedProvidersKeyNotEveryKey() {

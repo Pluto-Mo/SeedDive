@@ -166,8 +166,10 @@ class LiveAgent:
         self.refs: dict[str, Found] = {}
         self.tasks: set[asyncio.Task] = set()
         self.loops: list[asyncio.Task] = []
+        self._delegated_job: asyncio.Task | None = None
         self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=500)
         self.act_lock = asyncio.Lock()
+        self._last_action: str | None = None
         self.last_act_t: float | None = None
         self.agent_text = ""
         self.user_text = ""
@@ -185,11 +187,15 @@ class LiveAgent:
 
     async def close(self) -> None:
         self.closed = True
-        self.cancel_tools()
         # A provider disconnect initiates shutdown from the event loop task itself.
-        others = [t for t in self.loops if t is not asyncio.current_task()]
+        others = [t for t in (*self.loops, *self.tasks) if t is not asyncio.current_task()]
         for t in others:
             t.cancel()
+        # A Qwen function call can own an entire planner run. Never cancel an
+        # unrelated task submitted separately by the client or a replacement.
+        job = self._delegated_job
+        if job is not None and not job.done() and job is self.s.job and self.s.live in (None, self):
+            await self.s.stop(notify=False)
         await asyncio.gather(*others, return_exceptions=True)
         await self.backend.close()
 
@@ -225,6 +231,9 @@ class LiveAgent:
     async def _frames(self) -> None:
         """Change-gated frames at <= the backend's fps (paced by activity);
         crops of small changes for backends that bill each image separately."""
+        first_audio = getattr(self.backend, "first_audio", None)
+        if first_audio is not None:
+            await first_audio.wait()
         ring = self.s.ring
         last_seq, last_sent, prev = 0, -1e9, None
         while True:
@@ -269,17 +278,24 @@ class LiveAgent:
         return Frame(buf.getvalue(), x1 - x0, y1 - y0, f.t, seq=f.seq, meta=dict(f.meta, crop=[x0, y0, x1 - x0, y1 - y0])), note
 
     async def _events(self) -> None:
-        async for ev in self.backend.events():
-            try:
-                await self._on_event(ev)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self.metrics.errors.append(f"{type(exc).__name__}: {exc}"[:200])
-            if ev.kind == "closed":
-                if self.s.live is self:
-                    await self.s.live_stop(disconnected=True)
-                return
+        stream = self.backend.events()
+        try:
+            async for ev in stream:
+                try:
+                    await self._on_event(ev)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.metrics.errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                if ev.kind == "closed":
+                    if self.s.live is self:
+                        await self.s.live_stop(disconnected=True)
+                    return
+        finally:
+            # Close an event generator even when exiting on its final yield.
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()
 
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
@@ -288,11 +304,11 @@ class LiveAgent:
             self.tasks.add(t)
             t.add_done_callback(self.tasks.discard)
         elif ev.kind == "transcript_in":
-            self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            self.user_text = ev.text if ev.final or ev.replace else self.user_text + ev.text
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
-            self.agent_text += ev.text
+            self.agent_text = ev.text if ev.replace else self.agent_text + ev.text
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
             await s.emit_media(3, ev.audio)
@@ -301,9 +317,11 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self._last_action = None
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             self.metrics.interrupts += 1
+            self.agent_text = ""
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
             if self.agent_text.strip():
@@ -324,7 +342,8 @@ class LiveAgent:
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
         except asyncio.CancelledError:
             result = {"ok": False, "error": "stopped by the user"}
-            await self._reply(ev, result)
+            if not self.closed:
+                await self._reply(ev, result)
             raise
         except TypeError as exc:
             result = {"ok": False, "error": f"bad arguments: {exc}"[:200]}
@@ -393,12 +412,22 @@ class LiveAgent:
                 resolved, err = await self._resolve_line(line.strip())
                 if err:
                     return {"ok": False, "done": done, "error": err}
+                guard_retries = getattr(self.backend, "guard_retries", False)
+                # Different find refs may point at the very same control.
+                # Repeated scrolling, navigation and explicit double-clicks
+                # are intentional gestures. Only coalesce consecutive retries.
+                if guard_retries and resolved == self._last_action:
+                    return {"ok": False, "done": done, "not_repeated": True,
+                            "error": "Action already acknowledged. Check the visible result or ask the user. Do not retry."}
                 out = await self.s.live_act([resolved])
                 status = out[-1] if out else "no result"
                 done.append(status)
                 self.last_act_t = self.s.clock.now()
                 if "denied" in status or "error" in status or "skipped" in status or "busy" in status:
                     return {"ok": False, "done": done, "error": status}
+                if guard_retries and "(ok" in status and not resolved.startswith(("wait ", "move ")):
+                    protected = resolved.startswith(("click ", "type ")) or resolved in ("press enter", "press return")
+                    self._last_action = resolved if protected else None
         return {"ok": True, "done": done}
 
     async def tool_check(self, question: str = "") -> dict:
@@ -429,6 +458,18 @@ class LiveAgent:
                 t = await s.start(text)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+            if getattr(self.backend, "wait_for_delegate", False):
+                # Omni accepts a function result tied to this call, without
+                # a second, unsolicited user message when the planner ends.
+                if s.job is not None:
+                    self._delegated_job = s.job
+                    try:
+                        await asyncio.shield(s.job)
+                    finally:
+                        self._delegated_job = None
+                state = s.describe(s.tasks.get(t["task_id"]))
+                return {"ok": state["state"] == "done", "task_id": t["task_id"], "state": state["state"],
+                        "note": (state.get("notes") or [""])[-1][:500]}
             watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
             self.tasks.add(watcher)
             watcher.add_done_callback(self.tasks.discard)

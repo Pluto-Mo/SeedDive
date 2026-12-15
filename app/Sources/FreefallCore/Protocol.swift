@@ -128,14 +128,15 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 
 // MARK: - Live mode (README: Live mode)
 
-/// Live backends the app may start. Untested ones (the Qwen Omni stub) and
-/// the offline fake stay reachable from `freefall-client` for development only.
+/// The Qwen (China) profile pins Qwen Omni. Other planners keep their own Live
+/// selection and cannot inherit an arbitrary Qwen model from preferences.
 public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
     public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
 
     /// `spec` when the app may use it, else the default.
-    public static func forApp(_ spec: String?) -> String {
+    public static func forApp(_ spec: String?, planner: String? = nil) -> String {
+        if let planner, planner.hasPrefix("bailian:") { return Bailian.live }
         guard let s = spec, let vendor = s.split(separator: ":").first.map(String.init),
               appVendors.contains(vendor.lowercased()) else { return appDefault }
         return s

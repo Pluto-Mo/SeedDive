@@ -35,6 +35,9 @@ public struct SessionConfig {
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for freefall-client.
     public var speakLive = false
+    /// Check a separately launched brain against the disclosed vendor before
+    /// sharing media or accepting commands for a vendor-specific profile.
+    public var requiredPlannerVendor: String?
     /// Spoken `say` lines (Settings > Voice). nil = silent (freefall-client default).
     public var speech: SpeechSettings?
     /// The OpenAI key for the optional cloud voice, read only when it is picked.
@@ -217,6 +220,10 @@ public final class ClientSession {
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
         events.log("connected to brain, mode \(config.mode.rawValue)")
+        if config.requiredPlannerVendor == nil { startPublishing() }
+    }
+
+    private func startPublishing() {
         if config.captureEnabled { startCapture() }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
     }
@@ -297,6 +304,7 @@ public final class ClientSession {
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
+        guard config.requiredPlannerVendor == nil || sessionID != nil else { return }
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
@@ -304,6 +312,7 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        guard config.requiredPlannerVendor == nil || sessionID != nil else { return }
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
@@ -445,9 +454,19 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        if config.requiredPlannerVendor != nil, sessionID == nil,
+           env.type != EventType.sessionCreated && env.type != EventType.error { return }
         switch env.type {
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {
+                if let expected = config.requiredPlannerVendor {
+                    guard c.provider?.lowercased().hasPrefix(expected + ":") == true else {
+                        events.disconnected("运行中的服务使用了其他模型供应商。请先切换至千问服务，再重试。")
+                        close()
+                        return
+                    }
+                    if sessionID == nil { startPublishing() }
+                }
                 sessionID = c.session
                 events.connected(c)
             }

@@ -145,7 +145,17 @@ struct SettingsView: View {
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
-            ChatGPTPlanRow(state: state)
+            if state.usesBailian {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("千问 AI 平台 · " + Bailian.host).font(T.label)
+                    Text("Live 使用 Qwen3.8-Omni-Flash-Realtime，持续接收麦克风音频和定期截取的画面，并直接用语音回答。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Text("请在 Models 中保存千问 API Key。手动启动的服务使用自己的密钥和模型配置。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            } else {
+                ChatGPTPlanRow(state: state)
+            }
         }
     }
 
@@ -166,36 +176,40 @@ struct SettingsView: View {
 
     @State var keyDraft = KeychainDraft()
     @State var keyAccount = "OPENAI_API_KEY"
+    var editingAccount: String { state.usesBailian ? Bailian.key : keyAccount }
 
     var models: some View {
         Form {
             brainSection
             Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                if state.usesBailian {
+                    LabeledContent("千问 API 密钥") { Text(Bailian.key).font(T.mono) }
+                } else {
+                    Picker("Key", selection: $keyAccount) {
+                        ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                    }
                 }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
+                if KeychainStore.has(account: editingAccount) && !keyDraft.replacing {
+                    LabeledContent(state.usesBailian ? "已存入钥匙串" : "Saved in Keychain") {
+                        Button(state.usesBailian ? "更换密钥" : "Replace") { keyDraft.beginReplacement() }
                     }
                 } else {
                     HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                        SecureField(state.usesBailian ? "粘贴千问 AI 平台 API Key" : "Paste the key", text: $keyDraft.value)
+                        Button(state.usesBailian ? "保存" : "Save") {
+                            if keyDraft.save(using: { KeychainStore.save($0, account: editingAccount) }) {
                                 state.brainSettingsChanged()
                             }
                         }.disabled(!keyDraft.canSave)
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text(state.usesBailian ? "密钥保存在登录钥匙串。App 自动启动的本机服务只会收到千问密钥。"
+                     : "Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
+        .onChange(of: editingAccount, initial: true) { _, _ in keyDraft = KeychainDraft() }
     }
 
     var safety: some View { Form { safetySection } }
@@ -278,21 +292,28 @@ struct SettingsView: View {
             }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle("Speak replies", isOn: $state.voiceOn)
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
-                }
-                .disabled(!state.voiceOn)
-                .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                if state.usesBailian {
+                    Text("普通回复用 Mac 系统语音朗读。Live 由千问直接生成语音。")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else {
+                    Picker("Voice engine", selection: $state.voiceEngine) {
+                        Text("On this Mac").tag(SpeechSettings.Engine.system)
+                        Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
                     }
+                    .disabled(!state.voiceOn)
+                    .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
                 }
-                .disabled(!state.voiceOn)
+                if !state.usesBailian || state.voiceEngine == .system {
+                    Picker("Voice", selection: $state.voiceName) {
+                        Text("Default").tag("")
+                        if state.voiceEngine == .system {
+                            ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        } else {
+                            ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
+                        }
+                    }
+                    .disabled(!state.voiceOn)
+                }
                 HStack {
                     Text("Rate")
                     Spacer()
@@ -301,12 +322,14 @@ struct SettingsView: View {
                     Text("Fast").font(T.caption).foregroundStyle(P.ink3)
                 }
                 .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
-                     : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
-                    .font(T.callout).foregroundStyle(P.ink2)
+                if !state.usesBailian {
+                    Text(state.voiceEngine == .system
+                         ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
+                         : (KeychainStore.has(account: "OPENAI_API_KEY")
+                            ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
+                            : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
         }
     }

@@ -652,6 +652,16 @@ import Testing
         }
     }
 
+    @Test func asciiFallbackReplacesKeypadButKeepsLocalizedMainKeys() {
+        let table = KeyboardLayout.mergingASCII(
+            [".": KeyStroke(code: 65), "a": KeyStroke(code: 12), "¥": KeyStroke(code: 93)],
+            fallback: [".": KeyStroke(code: 47), "a": KeyStroke(code: 0), "¥": KeyStroke(code: 4), "b": KeyStroke(code: 11)])
+        #expect(table["."]?.code == 47)
+        #expect(table["a"]?.code == 12)
+        #expect(table["b"]?.code == 11)
+        #expect(table["¥"]?.code == 93)
+    }
+
     @Test func keyboardLayoutResolvesFromBackgroundQueueWithoutCrash() async {
         await MainActor.run { KeyboardLayout.shared.warmUp() }
         let code: UInt16? = await withCheckedContinuation { c in

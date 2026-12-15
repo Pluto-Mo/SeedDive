@@ -138,9 +138,14 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
-                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                Text(state.usesBailian ? "Live · 千问实时语音" : "Live").font(T.label).foregroundStyle(P.ink)
+                if state.usesBailian && !state.live, let error = state.liveDetail {
+                    Text(error).font(T.caption).foregroundStyle(P.cutaway).lineLimit(3)
+                } else {
+                    Text(state.live ? (state.liveDetail ?? "Listening and watching") :
+                         (state.usesBailian ? "持续发送麦克风音频和定期截取的画面" : "Talk while it watches and acts"))
+                        .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                }
             }
             Spacer()
             Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))

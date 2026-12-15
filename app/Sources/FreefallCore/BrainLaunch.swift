@@ -1,5 +1,14 @@
 import Foundation
 
+/// All model calls in this app profile use the Qianwen platform.
+public enum Bailian {
+    public static let name = "Qwen (China)"
+    public static let key = "DASHSCOPE_API_KEY"
+    public static let live = "qwen:qwen3.8-omni-flash-realtime"
+    public static let recipient = "千问 AI 平台"
+    public static let host = "maas.qianwenaiapi.com"
+}
+
 /// Pure logic for starting the local brain from the app: which provider spec,
 /// which keys, which command, and what to tell the user when it fails.
 /// The process itself lives in FreefallClient/BrainProcess.swift.
@@ -33,6 +42,8 @@ public enum BrainLaunch {
                  defaultModel: "claude-haiku-5-5", keyHint: "console.anthropic.com/settings/keys"),
         Provider(name: "Gemini", vendor: "gemini", keyAccount: "GEMINI_API_KEY",
                  defaultModel: "gemini-3.1-flash-lite", keyHint: "aistudio.google.com/apikey"),
+        Provider(name: Bailian.name, vendor: "bailian", keyAccount: Bailian.key,
+                 defaultModel: "qwen3-vl-plus", keyHint: "千问 AI 平台 · 实时语音使用 Qwen3.8-Omni-Flash-Realtime"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
@@ -50,6 +61,7 @@ public enum BrainLaunch {
     /// falls back to an offline checker without one). Other saved keys stay
     /// in the Keychain.
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
+        if provider(named: name).vendor == "bailian" { return [Bailian.key] }
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
@@ -67,9 +79,15 @@ public enum BrainLaunch {
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
     /// with stale keys behind.
-    public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
-        var env = base
-        let given = keys.filter { !$0.value.isEmpty }
+    public static func childEnvironment(base: [String: String], keys: [String: String],
+                                        providerSpec: String = "") -> [String: String] {
+        let qianwen = providerSpec.hasPrefix("bailian:")
+        // Do not inherit endpoint overrides, proxy settings or credentials
+        // for other providers when launching the Qianwen-only profile.
+        let system: Set<String> = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"]
+        var env = qianwen ? base.filter { system.contains($0.key) } : base
+        if qianwen { env["FREEFALL_BAILIAN_PLATFORM"] = "qianwen" }
+        let given = keys.filter { !$0.value.isEmpty && (!qianwen || $0.key == Bailian.key) }
         for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["FREEFALL_EXIT_WITH_APP"] = "1"

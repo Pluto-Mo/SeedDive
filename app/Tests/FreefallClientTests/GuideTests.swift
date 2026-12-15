@@ -216,6 +216,25 @@ final class FakeSink: PCMSink {
         #expect(fake.spoken.isEmpty)
     }
 
+    @MainActor @Test func qwenChecksTheBrainBeforeSharing() {
+        var cfg = SessionConfig()
+        cfg.requiredPlannerVendor = "bailian"
+        cfg.captureEnabled = false
+        for vendor in ["openai", "bailian"] {
+            let s = ClientSession(config: cfg)
+            var failed = false
+            s.events.disconnected = { _ in failed = true }
+            s.sendAudio(Data([1, 0]), seq: 1)
+            #expect(s.connection.sentFrames == 0)
+            s.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: [
+                "session": "local", "provider": .string(vendor + ":model"),
+            ]))
+            #expect(failed == (vendor != "bailian"))
+            #expect((s.sessionID == "local") == (vendor == "bailian"))
+            s.close()
+        }
+    }
+
     // MARK: Cloud voice, streamed
 
     /// A fetch that yields `chunks` one by one, waiting `gap` between them.

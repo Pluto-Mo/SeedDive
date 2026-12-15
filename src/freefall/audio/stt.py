@@ -4,6 +4,7 @@
   groq:<model>        any OpenAI-compatible transcription endpoint via base_urls
   openai-compatible:<model>  a local or self-hosted server; the key is optional
   gemini:<model>      Google Gemini generateContent with inline WAV audio
+  bailian:qwen3-asr-flash   Qwen Chat Completions with WAV data URI
   fake:<text>         returns fixed text (tests)
 """
 from __future__ import annotations
@@ -115,6 +116,49 @@ class GeminiTranscription:
         return "".join(parts).strip()
 
 
+class BailianTranscription:
+    """Transcribe a complete utterance, separate from the Omni Live session."""
+
+    def __init__(self, model: str, config: Config):
+        if model and model != "qwen3-asr-flash":
+            raise ValueError("Bailian speech recognition requires bailian:qwen3-asr-flash")
+        self.model = model or "qwen3-asr-flash"
+        self.name = f"bailian:{self.model}"
+        self.base_url = config.base_url("bailian")
+        self._key = config.api_key("bailian")
+        self.last_ms = 0.0
+
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        if not self._key:
+            raise RuntimeError("no Qwen STT key (set DASHSCOPE_API_KEY)")
+        audio = base64.b64encode(pcm_to_wav(pcm, rate)).decode("ascii")
+        part = {"type": "input_audio", "input_audio": {"data": f"data:audio/wav;base64,{audio}"}}
+        payload = {"model": self.model, "messages": [{"role": "user", "content": [part]}], "stream": False}
+        t0 = time.perf_counter()
+        try:
+            resp = await client(self.base_url).post(
+                f"{self.base_url}/chat/completions",
+                headers={"authorization": f"Bearer {self._key}"},
+                json=payload,
+                timeout=httpx.Timeout(30.0),
+            )
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Bailian STT request failed ({type(exc).__name__})") from None
+        self.last_ms = (time.perf_counter() - t0) * 1000
+        if not resp.is_success:
+            raise RuntimeError(f"Bailian STT HTTP {resp.status_code}")
+        # A partial transcript must never start a desktop task.
+        try:
+            result = resp.json()
+            choice = result["choices"][0]
+            text = choice["message"]["content"]
+            if "error" in result or choice.get("finish_reason") not in (None, "stop") or not isinstance(text, str):
+                raise ValueError
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise RuntimeError("Invalid or incomplete Bailian STT response") from None
+        return text.strip()
+
+
 class FakeSTT:
     def __init__(self, text: str = ""):
         self.text = text
@@ -138,4 +182,6 @@ def make_stt(spec: str, config: Config) -> STT:
         return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor)
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"))
+    if vendor == "bailian":
+        return BailianTranscription(model, config)
     raise ValueError(f"unknown STT {spec!r}")

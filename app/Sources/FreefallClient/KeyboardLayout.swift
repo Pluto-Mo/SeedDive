@@ -120,9 +120,7 @@ public final class KeyboardLayout {
         // For non-Latin layouts (e.g. Cyrillic/Kazakh), merge ASCII-capable
         // fallback keys so Latin shortcuts like `cmd+c` / `cmd+l` still resolve.
         if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
-            for (k, v) in Self.table(for: ascii, kbdType: kbdType) where next[k] == nil {
-                next[k] = v
-            }
+            next = Self.mergingASCII(next, fallback: Self.table(for: ascii, kbdType: kbdType))
         }
 
         lock.lock()
@@ -130,6 +128,20 @@ public final class KeyboardLayout {
         cache = next
         warmed = true
         lock.unlock()
+    }
+
+    /// Pinyin can map "." only on the numeric keypad. Prefer a real main
+    /// keyboard shortcut from the ASCII layout to a keypad-only mapping.
+    static func mergingASCII(_ active: [String: KeyStroke], fallback: [String: KeyStroke]) -> [String: KeyStroke] {
+        var result = active
+        for (key, candidate) in fallback {
+            if let current = active[key] {
+                guard current.code > 50, current.code != 93, current.code != 94, candidate.code <= 50,
+                      key.utf8.count == 1, key.first?.isASCII == true else { continue }
+            }
+            result[key] = candidate
+        }
+        return result
     }
 
     static func buildTable(probe: (UInt16, UInt32) -> String?) -> [String: KeyStroke] {

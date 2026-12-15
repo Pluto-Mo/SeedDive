@@ -3,6 +3,18 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct DisclosureTests {
+    @Test func qwenChinaRequiresNewConsentAndNamesOnlyQianwen() {
+        var consent = Disclosure.Consent()
+        consent.accept(["OpenAI", "Google"])
+        let recipients = Disclosure.recipients(provider: "Qwen (China)", liveProvider: Bailian.live, openAIKey: true)
+        #expect(recipients == ["千问 AI 平台"])
+        #expect(!consent.covers(recipients))
+        let notice = Disclosure.firstRun(recipients: recipients)
+        #expect(notice.contains("千问 AI 平台") && notice.contains("麦克风") && notice.contains("画面"))
+        consent.accept(recipients)
+        #expect(consent.covers(Disclosure.recipients(provider: "Qwen (China)", liveProvider: nil, openAIKey: false)))
+    }
+
     @Test func firstRunTextNamesTheProvider() {
         #expect(Disclosure.firstRun(recipients: ["OpenAI"])
             == "Freefall sends your screen, your voice and the text of the app you are using to OpenAI, while it is running.")

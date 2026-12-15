@@ -230,6 +230,12 @@ final class Hotkey {
 // MARK: - Entry
 
 let argv = CommandLine.arguments
+if argv.dropFirst().contains(where: { $0.hasPrefix(BailianKeyImport.flag) }) {
+    let saved = BailianKeyImport.run(arguments: Array(argv.dropFirst()), interactive: isatty(STDIN_FILENO) != 0,
+                                     read: { readLine() })
+    print(saved ? "千问密钥已保存到钥匙串。" : "未导入千问密钥。")
+    exit(saved ? 0 : 1)
+}
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)

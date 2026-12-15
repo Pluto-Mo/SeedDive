@@ -1,4 +1,5 @@
 import Foundation
+import FreefallCore
 import Security
 
 public enum KeychainWrite {
@@ -17,11 +18,15 @@ public enum KeychainStore {
     public static var service = ProcessInfo.processInfo.environment["FREEFALL_KEYCHAIN_SERVICE"] ?? "ai.freefall.app"
 
     @discardableResult
-    public static func save(_ value: String, account: String) -> Bool {
+    public static func save(_ value: String, account: String, replaceExisting: Bool = true) -> Bool {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service, kSecAttrAccount as String: account]
         let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
                                          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked]
+        if !replaceExisting {
+            // Atomic insert. Even a concurrent GUI save cannot be overwritten.
+            return SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil) == errSecSuccess
+        }
         return KeychainWrite.save(
             update: { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) },
             insert: { SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil) }
@@ -56,5 +61,18 @@ public enum KeychainStore {
         var out: [String: String] = [:]
         for a in accounts { if let v = read(a), !v.isEmpty { out[a] = v } }
         return out
+    }
+}
+
+/// First install only. No UI, no provider switch and no disclosure acceptance.
+public enum BailianKeyImport {
+    public static let flag = "--import-bailian-key"
+    public static func run(arguments: [String], interactive: Bool, read: () -> String?,
+                           exists: () -> Bool = { KeychainStore.has(account: Bailian.key) },
+                           insert: (String) -> Bool = { KeychainStore.save($0, account: Bailian.key, replaceExisting: false) }) -> Bool {
+        guard arguments == [flag], !interactive, !exists(), let line = read() else { return false }
+        let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...4096).contains(value.utf8.count), value.utf8.allSatisfy({ (33...126).contains($0) }) else { return false }
+        return insert(value)
     }
 }

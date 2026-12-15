@@ -331,7 +331,17 @@ class Session:
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "live.start":
-                await self.live_start(d.get("provider"))
+                try:
+                    await self.live_start(d.get("provider"))
+                except Exception as exc:
+                    # This includes missing credentials before the socket is
+                    # opened. The app stops its microphone on live.state=off.
+                    self.audio.clear()
+                    self.last_error = f"Live startup: {type(exc).__name__}"
+                    detail = "cannot start the live session"
+                    if self.cfg.provider.startswith("bailian:"):
+                        detail = "千问 Live 未连接，请检查千问平台密钥、实时模型权限和网络。"
+                    await self.emit("live.state", on=False, error=detail)
             case "live.stop":
                 await self.live_stop()
             case "ax.result":
@@ -603,7 +613,6 @@ class Session:
             await agent.start()
         except Exception:
             await backend.close()
-            await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
             raise ValueError("live session failed to start")
         self.live = agent
         self.audio.clear()

@@ -69,6 +69,7 @@ class LiveEvent:
     audio: bytes = b""
     active: bool = False
     usage: Usage | None = None
+    replace: bool = False  # Full transcript snapshot rather than a new fragment.
 
 
 class LiveBackend(Protocol):

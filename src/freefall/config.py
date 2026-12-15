@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import sys
 import tomllib
 from dataclasses import dataclass, field, fields
@@ -30,6 +31,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
+    "bailian": ["DASHSCOPE_API_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
     "dexter": ["FREEFALL_DEXTER_KEY"],
 }
@@ -65,8 +67,15 @@ CONFIG_PATHS = [
 CWD_CONFIG_UNTRUSTED = frozenset({
     "base_urls", "keys", "key_envs", "decider", "risk_check", "risk_threshold", "risk_timeout_s",
     "confirmations",
-    "pointer", "dexter_url", "dexter_allow_cleartext", "codex_bin",
+    "pointer", "dexter_url", "dexter_allow_cleartext", "codex_bin", "bailian_workspace", "bailian_platform",
 })
+
+
+def bailian_host(workspace: str) -> str:
+    """Accept a single workspace ID, never a URL or caller-supplied host."""
+    if not isinstance(workspace, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", workspace):
+        raise ValueError("Set FREEFALL_BAILIAN_WORKSPACE to the Beijing workspace ID (one lowercase DNS label)")
+    return f"{workspace}.cn-beijing.maas.aliyuncs.com"
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -175,6 +184,16 @@ class Config:
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
+    bailian_workspace: str = ""
+    bailian_platform: str = "beijing"
+
+    def qwen_host(self) -> str:
+        """Use exactly one configured platform. Never probe with a key from another one."""
+        if self.bailian_platform == "qianwen":
+            return "maas.qianwenaiapi.com"
+        if self.bailian_platform == "beijing":
+            return bailian_host(self.bailian_workspace)
+        raise ValueError("FREEFALL_BAILIAN_PLATFORM must be beijing or qianwen")
 
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
@@ -192,6 +211,9 @@ class Config:
         return None
 
     def base_url(self, vendor: str) -> str:
+        if vendor == "bailian":
+            # Never route credentials via generic base URL overrides.
+            return f"https://{self.qwen_host()}/compatible-mode/v1"
         env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
         url = (env or self.base_urls.get(vendor) or "").rstrip("/")
         if url:

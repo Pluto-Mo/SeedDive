@@ -18,6 +18,7 @@ DEFAULT_PING_MODELS = {
     "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.1-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
+    "bailian": "bailian:qwen3-vl-plus",
 }
 
 
@@ -42,6 +43,30 @@ def _config_from_args(args) -> Config:
         "pointer": getattr(args, "pointer", None),
     }
     cfg = load_config(getattr(args, "config", None), overrides)
+    if split_spec(cfg.provider)[0] == "bailian":
+        # One Qwen platform for the app's five model roles. Do not
+        # accidentally send speech or screenshots to the generic defaults.
+        defaults = Config()
+        app = os.environ.get("FREEFALL_EXIT_WITH_APP") == "1"
+        if app or (not overrides["decider"] and cfg.decider == defaults.decider):
+            cfg.decider = f"structured:{cfg.provider}"
+        if app or (not overrides["stt"] and cfg.stt == defaults.stt):
+            cfg.stt = "bailian:qwen3-asr-flash"
+        if app or cfg.grounder == defaults.grounder:
+            cfg.grounder = cfg.provider
+        if app or cfg.live_provider == defaults.live_provider:
+            cfg.live_provider = "qwen:qwen3.8-omni-flash-realtime"
+        if cfg.live_silence_ms == defaults.live_silence_ms:
+            # Keep both clauses of spoken Chinese requests in the same turn.
+            cfg.live_silence_ms = 700
+        if cfg.risk_timeout_s == defaults.risk_timeout_s and cfg.decider.startswith("structured:bailian:"):
+            # Allow time for a full visual request instead of a lightweight
+            # binary decision. Timeout still requires confirmation.
+            cfg.risk_timeout_s = 8.0
+        if app:
+            cfg.pointer = ""  # only the company named on the consent sheet
+            cfg.confirmations = True
+            cfg.key_envs["bailian"] = cfg.key_envs["dashscope"] = ["DASHSCOPE_API_KEY"]
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
     _apply_key_envs(cfg, getattr(args, "key_env", None))
@@ -201,14 +226,14 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
 
 
 KEY_ENV_FOR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY",
-               "openrouter": "OPENROUTER_API_KEY"}
+               "openrouter": "OPENROUTER_API_KEY", "bailian": "DASHSCOPE_API_KEY"}
 
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
 # login Keychain (service ai.freefall.app, account = env var name) and reach
 # only the brain the app starts, as that process's environment.
 APP_ID = "ai.freefall.app"
 APP_PROVIDERS = {"openrouter": "openrouter", "openai": "openai", "anthropic": "anthropic", "gemini": "gemini",
-                 "local": "ollama", "demo": "fake"}
+                 "local": "ollama", "demo": "fake", "qwen (china)": "bailian"}
 # Set by Freefall.app on the brain it starts: the key env var names it supplied
 # from the Keychain (names only, never values). Present = the app started us.
 APP_KEYS_ENV = "FREEFALL_APP_KEYS"
@@ -304,6 +329,12 @@ def doctor_fixes(perms: list[tuple[str, str, str]], key_vendors: set[str], local
                      f"{host_app}, then quit and reopen it. Shortcut: "
                      f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'")
     vendor, _ = split_spec(cfg.provider)
+    if vendor == "bailian":
+        try:
+            cfg.qwen_host()
+        except ValueError:
+            fixes.append("For Qianwen AI set FREEFALL_BAILIAN_PLATFORM=qianwen. "
+                         "For Beijing Model Studio set FREEFALL_BAILIAN_WORKSPACE to the Workspace ID.")
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
         fixes.append("No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
@@ -409,7 +440,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in ("openai", "anthropic", "gemini", "openrouter", "openai-compatible", "typesafe", "deepgram"):
+    for vendor in ("openai", "anthropic", "gemini", "openrouter", "openai-compatible", "typesafe", "deepgram", "bailian"):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")

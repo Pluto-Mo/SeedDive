@@ -1,6 +1,27 @@
 import FreefallClient
 import Testing
 
+@Test func qwenFirstInstallAcceptsOnlyStdinAndNeverReplaces() {
+    var reads = 0
+    var writes: [String] = []
+    func attempt(_ args: [String], tty: Bool = false, saved: Bool = false, input: String? = " test-value ") -> Bool {
+        BailianKeyImport.run(arguments: args, interactive: tty, read: { reads += 1; return input },
+                             exists: { saved }, insert: { writes.append($0); return true })
+    }
+    let flag = BailianKeyImport.flag
+    #expect(!attempt([flag], tty: true))
+    #expect(!attempt([flag, "argument"]))
+    #expect(!attempt([flag + "=argument"]))
+    #expect(!attempt([flag], saved: true))
+    #expect(reads == 0 && writes.isEmpty)
+    #expect(!attempt([flag], input: nil))
+    #expect(!attempt([flag], input: " "))
+    #expect(!attempt([flag], input: "two words"))
+    #expect(writes.isEmpty)
+    #expect(attempt([flag]))
+    #expect(writes == ["test-value"])
+}
+
 @Test func failedKeyReplacementKeepsTheDraftForRetry() {
     var draft = KeychainDraft()
     draft.beginReplacement()

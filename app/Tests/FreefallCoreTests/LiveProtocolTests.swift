@@ -33,7 +33,11 @@ import Testing
         #expect(try !env.encoded().contains("\"title\""))  // nil fields are omitted
     }
 
-    @Test func appNeverStartsTheQwenStubOrTheFake() {
+    @Test func appPinsQwenLiveOnlyForTheChinaProfile() {
+        let planner = "bailian:qwen3-vl-plus"
+        #expect(LiveProviders.forApp(nil, planner: planner) == "qwen:qwen3.8-omni-flash-realtime")
+        #expect(LiveProviders.forApp("openai-realtime:stale", planner: planner) == Bailian.live)
+        #expect(LiveProviders.forApp("qwen:other", planner: "openai:model") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("qwen:qwen3.8-omni-flash-realtime") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("dashscope:x") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("fake:fixture") == LiveProviders.appDefault)
