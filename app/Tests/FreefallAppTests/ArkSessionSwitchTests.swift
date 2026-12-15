@@ -39,6 +39,23 @@ import Testing
         #expect(!ArkAccess.needsTarget(.screen, app: nil))
     }
 
+    @Test func delayedStartupCanExpireOnlyTheOriginalUnsentRequest() {
+        var requests = AppSessionRequests()
+        requests.text.append("点击搜索")
+        let id = requests.pendingID
+        _ = requests.begin()
+        #expect(requests.stillPending(id))
+        #expect(requests.take(ready: false).isEmpty)
+        #expect(requests.stillPending(id))
+        requests.revoke()
+        #expect(!requests.stillPending(id))
+        requests.text.append("点击搜索")
+        let next = requests.pendingID
+        #expect(next != id && !requests.stillPending(id))
+        #expect(requests.take(ready: true) == ["点击搜索"])
+        #expect(!requests.stillPending(next))
+    }
+
     @Test func onlyRetiresUnfinishedRecordsFromTheOldSession() {
         let now = Date(timeIntervalSince1970: 500)
         var items: [TaskRecord] = []

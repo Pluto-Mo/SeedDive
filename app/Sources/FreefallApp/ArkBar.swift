@@ -130,7 +130,11 @@ struct ArkBar: View {
             return error == "Drive requires Input Monitoring" ? "前台模式需要允许输入监控，请在系统隐私设置中授权后重连。" : error
         }
         if let note = state.arkPermissionNote ?? state.arkCaptureIssue { return note }
-        if state.status == .connecting { return "正在连接新会话，麦克风已关。画面就绪后可以说话。" }
+        if state.status == .connecting {
+            return state.arkStartupSlow
+                ? "正在启动本机服务。如出现钥匙串弹窗，请核对申请方是 Freefall 后确认。"
+                : "正在连接新会话，麦克风已关。画面就绪后可以说话。"
+        }
         if state.status == .off { return "尚未连接，请点重连。" }
         if !state.arkFrameReady { return "正在准备画面，请保持目标窗口可见。" }
         if !state.live, let error = state.liveDetail { return error }

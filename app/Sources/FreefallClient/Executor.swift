@@ -70,6 +70,8 @@ public final class Executor {
     public private(set) var postedCount = 0
     /// Element focused by the last background click, used by `type`.
     var lastFocused: AXNode?
+    /// Only the next command may consume a verified background selection.
+    var selectedAll: SelectedAll?
     /// Drive mode with a target app refuses clicks that would land on another
     /// app's window. Sessions set this from the capture mode: on in Private
     /// mode, off when the whole screen is shared (the agent may act on any window).
@@ -173,6 +175,8 @@ public final class Executor {
     // MARK: - Execute
 
     public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
+        let selection = selectedAll
+        selectedAll = nil
         // Guide never acts: refused before planning, so nothing is posted or held.
         if mode == .guide && !cmd.isGuideSafe {
             return ExecOutcome(ok: false, error: Self.guideRefusal, via: "none")
@@ -227,7 +231,7 @@ public final class Executor {
             }
             return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "hid-events", postedAt: t, planned: planned, cursor: cursor)
         case .background:
-            return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor)
+            return background(cmd, planned: planned, selection: selection, cursor: cursor)
         }
     }
 
@@ -252,7 +256,7 @@ public final class Executor {
         }
     }
 
-    func background(_ cmd: Command, planned: [OSEvent], planHeld: HeldState, cursor: CGPoint?) -> ExecOutcome {
+    func background(_ cmd: Command, planned: [OSEvent], selection: SelectedAll?, cursor: CGPoint?) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
 
         switch cmd {
@@ -275,9 +279,12 @@ public final class Executor {
             return fail("target_changed")
         }
         lastPID = pid
-        let app = AXNode.application(pid: pid)
+        if let selection, case .type(let text) = cmd {
+            return replaceSelection(selection, text: text, pid: pid, requested: nil, planned: planned)
+        }
 
         // AX first.
+        let app = AXNode.application(pid: pid)
         switch preferAX ? cmd : .wait(ms: 0) {
         case .click(_, _, let button, let count) where button == .left && count == 1:
             if let p = cursor, let hit = app.elementOrDeepest(at: p) {
@@ -285,6 +292,16 @@ public final class Executor {
             }
         case .type(let text):
             if let out = axType(text, app: app, planned: planned) { return out }
+        case .press(let keys) where Self.isSelectAll(keys, held: held):
+            if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {
+                guard let process = ProcessIdentity.of(pid) else { return fail("stale_target") }
+                return selectAll(field: AXTextField(node), pid: pid, planned: planned) { requested in
+                    guard ProcessIdentity.stillBound(process, current: ProcessIdentity.of(pid)),
+                          let focused = app.focused, focused.pid == pid, CFEqual(focused.element, node.element),
+                          focused.isText, !focused.isSecure, focused.enabled else { return false }
+                    return requested.map { CFEqual($0.element, focused.element) } ?? true
+                }
+            }
         case .press(let keys) where keys.count == 1:
             if let out = axPress(keys[0], app: app, planned: planned) { return out }
         default:
@@ -333,6 +350,8 @@ public final class Executor {
         var isSettable: (String) -> Bool
         var set: (String, String) -> Bool
         var summary: () -> [String: String]
+        var readRange: () -> NSRange? = { nil }
+        var setRange: (NSRange) -> Bool = { _ in false }
 
         init(_ node: AXNode) {
             isSecure = node.isSecure
@@ -340,6 +359,17 @@ public final class Executor {
             isSettable = { node.isSettable($0) }
             set = { node.set($0, $1 as CFString) }
             summary = { node.summary }
+            readRange = {
+                guard let raw = node.attr(kAXSelectedTextRangeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+                var r = CFRange()
+                guard AXValueGetValue(raw as! AXValue, .cfRange, &r) else { return nil }
+                return NSRange(location: r.location, length: r.length)
+            }
+            setRange = { range in
+                var r = CFRange(location: range.location, length: range.length)
+                guard let value = AXValueCreate(.cfRange, &r) else { return false }
+                return node.set(kAXSelectedTextRangeAttribute, value)
+            }
         }
 
         init(isSecure: Bool = false, readValue: @escaping () -> String?, isSettable: @escaping (String) -> Bool,
@@ -351,6 +381,53 @@ public final class Executor {
             self.set = set
             self.summary = summary
         }
+    }
+
+    struct SelectedAll {
+        let pid: pid_t
+        let field: AXTextField
+        let matchesFocus: (AXNode?) -> Bool
+        let range: NSRange
+        let valueHash: Int
+    }
+
+    static func isSelectAll(_ keys: [String], held: HeldState) -> Bool {
+        held.isEmpty && keys.count == 2 && keys.contains("a") && (keys.contains("cmd") || keys.contains("rightcmd"))
+    }
+
+    /// A background process may ignore a posted Cmd+A. Verify the actual AX
+    /// range before treating this as a successful selection.
+    func selectAll(field: AXTextField, pid: pid_t, planned: [OSEvent], matchesFocus: @escaping (AXNode?) -> Bool) -> ExecOutcome {
+        selectedAll = nil
+        let t = clock.now()
+        guard !field.isSecure, matchesFocus(nil), let value = field.readValue() else {
+            return ExecOutcome(ok: false, error: "stale_target", via: "none")
+        }
+        let range = NSRange(location: 0, length: value.utf16.count)
+        guard field.isSettable(kAXSelectedTextRangeAttribute), field.setRange(range), field.readRange() == range else {
+            return ExecOutcome(ok: false, error: "selection_unverified", via: "none")
+        }
+        selectedAll = SelectedAll(pid: pid, field: field, matchesFocus: matchesFocus, range: range, valueHash: value.hashValue)
+        return ExecOutcome(ok: true, via: "ax-select-all", postedAt: t, planned: planned)
+    }
+
+    /// Do not refocus the element or retry an ambiguous write as an append.
+    /// A successful substitution can leave the text unchanged.
+    func replaceSelection(_ selection: SelectedAll, text: String, pid: pid_t, requested: AXNode?, planned: [OSEvent]) -> ExecOutcome {
+        let field = selection.field
+        guard mode == .background, preferAX, held.isEmpty, selection.pid == pid, selection.matchesFocus(requested),
+              let value = field.readValue(), value.utf16.count == selection.range.length,
+              value.hashValue == selection.valueHash, field.readRange() == selection.range else {
+            return ExecOutcome(ok: false, error: "stale_target", via: "none")
+        }
+        let t = clock.now()
+        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
+              field.set(attribute, text),
+              waitForAXInsert(text, before: value, field: field, requireCountIncrease: false, replacingAll: true) != nil else {
+            return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
+        }
+        return ExecOutcome(ok: true, via: attribute == kAXSelectedTextAttribute ? "ax-insert" : "ax-value",
+                           postedAt: t, observed: field.summary(), planned: planned)
     }
 
     static func normalizeAXText(_ s: String) -> String {
@@ -385,12 +462,13 @@ public final class Executor {
         return true
     }
 
-    func waitForAXInsert(_ text: String, before: String, field: AXTextField, requireCountIncrease: Bool) -> String? {
+    func waitForAXInsert(_ text: String, before: String, field: AXTextField, requireCountIncrease: Bool,
+                         replacingAll: Bool = false) -> String? {
         let stepUs: useconds_t = 10_000  // 10 ms
         let maxPolls = max(0, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
         for attempt in 0...maxPolls {
-            let after = field.readValue() ?? ""
-            if Self.didAXInsert(text, before: before, after: after, requireCountIncrease: requireCountIncrease) {
+            if let after = field.readValue(), replacingAll ? Self.normalizeAXText(after) == Self.normalizeAXText(text)
+                : Self.didAXInsert(text, before: before, after: after, requireCountIncrease: requireCountIncrease) {
                 return after
             }
             if attempt < maxPolls { axTypeSleep(stepUs) }
@@ -407,7 +485,7 @@ public final class Executor {
 
     func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
-        let before = field.readValue() ?? ""
+        let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
@@ -552,6 +630,8 @@ public final class Executor {
     /// element has none, the command falls back to a click or typed keys at
     /// the element (the same path, and checks, as pixel commands).
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?) -> ExecOutcome {
+        let selection = selectedAll
+        selectedAll = nil
         func fail(_ why: String, _ detail: String? = nil) -> ExecOutcome {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
@@ -608,6 +688,11 @@ public final class Executor {
             if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .typeElement(_, let text):
+            if let selection {
+                var out = replaceSelection(selection, text: text, pid: pid, requested: node, planned: [])
+                if out.ok { out.cursor = center }
+                return out
+            }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus,
                                       axInsert: { self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
@@ -666,6 +751,7 @@ public final class Executor {
     /// (for `computer.input.nack.released`).
     @discardableResult
     public func releaseAll() -> [String] {
+        selectedAll = nil
         let names = held.names
         guard !names.isEmpty else { return [] }
         let evs = EventPlanner.releaseAll(&held)

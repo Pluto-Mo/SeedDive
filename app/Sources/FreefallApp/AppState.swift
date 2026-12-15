@@ -104,7 +104,14 @@ enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(
 struct AppSessionRequests {
     private(set) var attempt = UUID()
     private(set) var started = false
-    var text: [String] = []
+    private(set) var pendingID = UUID()
+    var text: [String] = [] {
+        didSet { pendingID = UUID() }
+    }
+
+    func stillPending(_ id: UUID) -> Bool {
+        pendingID == id && !text.isEmpty
+    }
 
     mutating func begin() -> UUID {
         started = true
@@ -230,6 +237,7 @@ final class AppState: ObservableObject {
     @Published var arkPermissionNote: String?
     @Published var arkCaptureIssue: String?
     @Published var arkFrameReady = false
+    @Published var arkStartupSlow = false
 
     /// Never queue an operation behind a permission prompt, or start a mic
     /// merely because a system dialog was approved after a key release.
@@ -595,12 +603,23 @@ final class AppState: ObservableObject {
             return
         }
         status = .connecting
+        arkStartupSlow = false
+        if usesArk && onboarded && !barHidden { showBar() }
         guard autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil else {
             brainNote = brain.running ? nil : externalBrainNote  // keys are never pushed to a brain we did not start
             openSession(at: url)
             return
         }
         brainNote = brain.running ? nil : "Starting the brain"
+        if usesArk {
+            // Waiting for macOS to confirm Keychain access can take longer
+            // than the normal local startup. Keep the controls visible.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.requests.attempt == attempt, self.status == .connecting,
+                      self.usesArk, self.session == nil else { return }
+                self.arkStartupSlow = true
+            }
+        }
         let accounts = keyAccountsForBrain
         brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, keys: { KeychainStore.keys(for: accounts) }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
@@ -748,6 +767,9 @@ final class AppState: ObservableObject {
         s.events.label = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.label = BuddyState(label: l.label)
+            if self.usesArk && l.label == "Paused" {
+                self.barDetail = self.live ? "本轮操作已暂停，语音仍开启。请说新指令。" : "操作已暂停，可以发送新指令。"
+            }
         }
         s.events.task = { [weak self, weak s] t in
             guard let self, let s, self.session === s else { return }
@@ -793,6 +815,17 @@ final class AppState: ObservableObject {
                 return
             }
             pendingText.append(t)
+            if usesArk {
+                let id = requests.pendingID
+                // This deadline also covers setup before the socket opens.
+                // A prompt approved much later must not trigger a stale click.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    guard let self, self.usesArk, self.requests.stillPending(id) else { return }
+                    let note = "连接尚未就绪，旧指令已取消。请在就绪后重新发送。"
+                    self.failPending(note)
+                    self.barDetail = note
+                }
+            }
             if status != .connecting && (status != .connected || session == nil || !disclosureAccepted) {
                 connect()
                 if pendingText.isEmpty && status != .connected { return }
