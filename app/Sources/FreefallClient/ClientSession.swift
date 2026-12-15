@@ -195,6 +195,7 @@ public final class ClientSession {
     }
 
     public func close() {
+        stopSpeaking()
         stopped = true
         connection.onEvent = nil
         connection.onOpen = nil
@@ -328,6 +329,7 @@ public final class ClientSession {
     }
 
     public func stopLive() {
+        stopSpeaking()
         send(EventType.liveStop, [String: String]())
         voice.flush()
     }
@@ -555,7 +557,9 @@ public final class ClientSession {
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        if !stopped && (live == nil || live?.provider?.hasPrefix("ark:") == true) {
+            speaker?.speak(text)
+        }
         events.say(text)
     }
 

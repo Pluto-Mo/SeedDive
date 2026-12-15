@@ -100,8 +100,8 @@ struct OnboardingView: View {
             return Copy(title: "Let Freefall use your apps", body: "Accessibility lets Freefall press buttons and type for you, and stop the moment you touch the mouse or keyboard.",
                         pane: "Privacy_Accessibility", waiting: "Waiting for Accessibility")
         case .model:
-            if state.usesBailian {
-                return Copy(title: "选择千问模型", body: "使用千问 AI 平台的 API Key，密钥仅保存在本机钥匙串。", pane: "", waiting: "")
+            if state.singleProvider {
+                return Copy(title: "选择" + state.keyTitle + "模型", body: "使用" + state.platformName + "的 API Key，密钥仅保存在本机钥匙串。", pane: "", waiting: "")
             }
             return Copy(title: "Pick a model", body: "Any provider works. Your key goes to the login Keychain and is handed only to the brain Freefall starts on this Mac.",
                         pane: "", waiting: "")
@@ -211,13 +211,13 @@ struct OnboardingView: View {
             HStack(spacing: 8) {
                 if hasKey && !keyDraft.replacing {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed).font(.system(size: 12))
-                    Text(state.usesBailian ? "千问密钥已存入钥匙串" : "\(account) saved in Keychain").font(T.callout).foregroundStyle(P.ink2)
+                    Text(state.singleProvider ? state.keyTitle + "密钥已存入钥匙串" : "\(account) saved in Keychain").font(T.callout).foregroundStyle(P.ink2)
                     Spacer()
-                    Button(state.usesBailian ? "更换密钥" : "Replace") { keyDraft.beginReplacement() }.buttonStyle(LinkButton())
+                    Button(state.singleProvider ? "更换密钥" : "Replace") { keyDraft.beginReplacement() }.buttonStyle(LinkButton())
                 } else {
-                    SecureField(state.usesBailian ? "粘贴千问 AI 平台 API Key" : "Paste your \(chosen.name) key", text: $keyDraft.value).textFieldStyle(.roundedBorder)
+                    SecureField(state.singleProvider ? "粘贴" + state.platformName + " API Key" : "Paste your \(chosen.name) key", text: $keyDraft.value).textFieldStyle(.roundedBorder)
                         .onSubmit(saveKey)
-                    Button(state.usesBailian ? "保存" : "Save", action: saveKey).buttonStyle(SecondaryButton()).disabled(!keyDraft.canSave)
+                    Button(state.singleProvider ? "保存" : "Save", action: saveKey).buttonStyle(SecondaryButton()).disabled(!keyDraft.canSave)
                 }
             }
             .padding(.bottom, 6)
@@ -226,14 +226,14 @@ struct OnboardingView: View {
             Text("Could not save to Keychain. Try again.").font(T.caption).foregroundStyle(P.cutaway)
         }
         Text(chosen.keyHint).font(T.caption).foregroundStyle(P.ink3).padding(.bottom, 10)
-        if state.usesBailian {
-            Text("Live 会把连续语音和屏幕画面发送到 " + Bailian.host + "。")
+        if state.singleProvider {
+            Text(state.usesArk ? "语音按句发送到 " + Doubao.host + "。" : "Live 会把连续语音和屏幕画面发送到 " + Bailian.host + "。")
                 .font(T.caption).foregroundStyle(P.ink2).padding(.bottom, 12)
         } else {
             ChatGPTPlanRow(state: state).padding(.bottom, 12)
         }
         HStack(spacing: 10) {
-            Button(state.usesBailian ? "继续" : "Continue") { next() }.buttonStyle(PrimaryButton())
+            Button(state.singleProvider ? "继续" : "Continue") { next() }.buttonStyle(PrimaryButton())
             if !hasKey {
                 Button("Use the Demo model") {
                     state.provider = "Demo"
@@ -363,8 +363,8 @@ struct OnboardingView: View {
                 }
             case .model:
                 ZStack {
-                    if state.usesBailian {
-                        providerChip(Bailian.name, x: 0, y: -26)
+                    if state.singleProvider {
+                        providerChip(state.provider, x: 0, y: -26)
                     } else {
                         ForEach(Self.chips, id: \.name) { chip in providerChip(chip.name, x: chip.x, y: chip.y) }
                     }

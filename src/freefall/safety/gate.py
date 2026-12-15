@@ -93,8 +93,8 @@ CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type"
 # keyboard focus inside the target app, like a move: no risk check.
 TEXT_VERBS = {"type", "el_type"}
 # Never let a low score for an unrelated picture override the explicit
-# action of a named control in the Qwen profile.
-QWEN_SENSITIVE_TARGET = re.compile(
+# action of a named control in the Qwen and Ark profiles.
+SENSITIVE_TARGET = re.compile(
     r"发送|发出邮件|发布|删除|清空|付款|支付|下单|购买|转账|密码|验证码|"
     r"\b(send|publish|delete|erase|trash|pay|buy|purchase|checkout|transfer|password|passcode)\b",
     re.I,
@@ -214,14 +214,14 @@ class SafetyGate:
         if v is not None and v.action == "deny":
             return v
         if v is None and self.needs_risk_check(cmd):
-            qwen = getattr(self.decider, "name", "").startswith("structured:bailian:")
-            if qwen and cmd.verb in ("el_press", "el_type") and QWEN_SENSITIVE_TARGET.search(
+            strict = getattr(self.decider, "name", "").startswith(("structured:bailian:", "structured:ark:"))
+            if strict and cmd.verb in ("el_press", "el_type") and SENSITIVE_TARGET.search(
                 element_name(cmd.args.get("element") or {})
             ):
                 return Verdict("confirm", "sensitive control")
             score, ms, backend = await self.risk(cmd, frame, context)
-            if qwen and (score is None or backend.startswith("local")):
-                return Verdict("confirm", "Qwen risk check unavailable", score, ms, backend)
+            if strict and (score is None or backend.startswith("local")):
+                return Verdict("confirm", "风险判断暂不可用，请确认操作", score, ms, backend)
             if score is not None and score >= self.threshold:
                 v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
             else:

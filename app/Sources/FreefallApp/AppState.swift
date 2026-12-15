@@ -107,7 +107,7 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
-                if usesBailian && live { endLive(notify: true) }
+                if singleProvider && live { endLive(notify: true) }
                 active.close()
                 session = nil
                 status = .off
@@ -119,8 +119,8 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(provider, forKey: "provider")
             // A previous provider must not keep the microphone or screen while
-            // the Qwen (China) profile or its disclosure is being configured.
-            if oldValue != provider, usesBailian || BrainLaunch.provider(named: oldValue).vendor == "bailian" {
+            // a different provider or its disclosure is being configured.
+            if oldValue != provider, singleProvider || BrainLaunch.provider(named: oldValue).singleProvider {
                 connectionAttempt = UUID()
                 if live { endLive(notify: true) }
                 wantsLive = false
@@ -185,7 +185,7 @@ final class AppState: ObservableObject {
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
 
     var speechSettings: SpeechSettings {
-        if usesBailian {
+        if singleProvider {
             return SpeechSettings(enabled: voiceOn, engine: .system,
                                   voice: voiceEngine == .system && !voiceName.isEmpty ? voiceName : nil, rate: voiceRate)
         }
@@ -231,7 +231,7 @@ final class AppState: ObservableObject {
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
-        model = d.string(forKey: "model") ?? (d.string(forKey: "provider") == Bailian.name ? "qwen3-vl-plus" : "gpt-6-luna")
+        model = d.string(forKey: "model") ?? BrainLaunch.provider(named: d.string(forKey: "provider") ?? "OpenAI").defaultModel
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         countdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -255,7 +255,7 @@ final class AppState: ObservableObject {
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
-                                          legacyAccepted: !usesBailian && d.bool(forKey: "disclosureAccepted"),
+                                          legacyAccepted: !singleProvider && d.bool(forKey: "disclosureAccepted"),
                                           legacyRecipients: { self.recipients(includeLive: false) })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
@@ -264,7 +264,13 @@ final class AppState: ObservableObject {
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
-    var usesBailian: Bool { BrainLaunch.provider(named: provider).vendor == "bailian" }
+    var profile: BrainLaunch.Provider { BrainLaunch.provider(named: provider) }
+    var usesArk: Bool { profile.vendor == "ark" }
+    var singleProvider: Bool { profile.singleProvider }
+    var platformName: String { usesArk ? "火山方舟" : "千问 AI 平台" }
+    var keyTitle: String { usesArk ? "方舟" : "千问" }
+    var liveTitle: String { usesArk ? "豆包 · 连续语音" : "Live · 千问实时语音" }
+    var liveHint: String { usesArk ? "按句发给豆包，开口可打断" : "持续发送麦克风音频和定期截取的画面" }
     var selectedLiveProvider: String { LiveProviders.forApp(liveProvider, planner: providerSpec) }
 
     // MARK: - What leaves the Mac
@@ -274,7 +280,7 @@ final class AppState: ObservableObject {
     /// safety check).
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? selectedLiveProvider : nil,
-                              openAIKey: !usesBailian && KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL)
+                              openAIKey: !singleProvider && KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL)
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -413,14 +419,14 @@ final class AppState: ObservableObject {
                 self.brainNote = why
                 self.status = .unreachable(why)
                 self.failPending(why)
-                if self.usesBailian && self.live { self.endLive(notify: false) }
+                if self.singleProvider && self.live { self.endLive(notify: false) }
             }
         }
     }
 
     /// A key or the model changed: restart the brain we started so it picks them up.
     func brainSettingsChanged() {
-        if usesBailian {
+        if singleProvider {
             if live { endLive(notify: true) }
             if onboarded { connect() }  // ensure compares provider and Keychain fingerprint
             return
@@ -457,7 +463,7 @@ final class AppState: ObservableObject {
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.speakLive = true
-        cfg.requiredPlannerVendor = usesBailian ? "bailian" : nil
+        cfg.requiredPlannerVendor = singleProvider ? profile.vendor : nil
         cfg.speech = speechSettings
         // Read only when the cloud voice is picked; it stays in this process.
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
@@ -475,18 +481,19 @@ final class AppState: ObservableObject {
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             self.status = .unreachable(why)
-            if self.usesBailian { self.brainNote = why }
+            if self.singleProvider { self.brainNote = why }
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            if l.on && self.usesArk { self.liveDetail = "正在听 · 停顿后发送，开口可打断" }
             if !l.on && self.live { self.endLive(notify: false) }
-            if self.usesBailian && !l.on {
+            if self.singleProvider && !l.on {
                 // endLive closes the microphone and resets the overlay. Keep
                 // the failure visible in the popover until the next attempt.
-                self.liveDetail = l.error == "live session closed" ? "千问实时连接已断开，请重试。" : l.error
+                self.liveDetail = l.error == "live session closed" ? self.keyTitle + "语音已断开，请重试。" : l.error
                 if let error = self.liveDetail { self.overlay.model.showError(error) }
             }
         }
@@ -584,7 +591,12 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        if singleProvider && autoStartBrain && BrainLaunch.localEndpoint(brainURL) != nil && missingKey != nil {
+            liveDetail = "请先在 Models 中保存" + keyTitle + "密钥。"
+            return
+        }
         if listening { stopListening() }
+        session?.stopSpeaking()
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self, self.live else { return }
@@ -596,7 +608,7 @@ final class AppState: ObservableObject {
             return
         }
         live = true
-        liveDetail = "Starting"
+        liveDetail = singleProvider ? "正在连接…" : "Starting"
         if let session, status == .connected { session.startLive(provider: selectedLiveProvider) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
@@ -606,6 +618,7 @@ final class AppState: ObservableObject {
         live = false
         liveDetail = nil
         mic.stop()
+        if usesArk { session?.stopSpeaking() }
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)

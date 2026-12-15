@@ -32,6 +32,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
     "bailian": ["DASHSCOPE_API_KEY"],
+    "ark": ["ARK_API_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
     "dexter": ["FREEFALL_DEXTER_KEY"],
 }
@@ -211,6 +212,8 @@ class Config:
         return None
 
     def base_url(self, vendor: str) -> str:
+        if vendor == "ark":
+            return "https://ark.cn-beijing.volces.com/api/v3"
         if vendor == "bailian":
             # Never route credentials via generic base URL overrides.
             return f"https://{self.qwen_host()}/compatible-mode/v1"

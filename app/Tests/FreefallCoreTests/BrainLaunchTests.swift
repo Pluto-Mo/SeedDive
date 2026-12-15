@@ -9,8 +9,23 @@ import Testing
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
-        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DASHSCOPE_API_KEY"])
+        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DASHSCOPE_API_KEY", "ARK_API_KEY"])
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
+    }
+
+    @Test func doubaoProfileUsesOnlyArk() {
+        let spec = BrainLaunch.spec(provider: Doubao.name, model: "")
+        #expect(spec == "ark:doubao-seed-2-2-turbo-261215")
+        #expect(BrainLaunch.brainKeyAccounts(provider: Doubao.name, liveProvider: Bailian.live) == ["ARK_API_KEY"])
+        let env = BrainLaunch.childEnvironment(base: ["DASHSCOPE_API_KEY": "wrong", "OPENAI_API_KEY": "old"],
+                                               keys: [Bailian.key: "other", Doubao.key: "test-only"], providerSpec: spec)
+        #expect(env[Doubao.key] == "test-only")
+        #expect(env[Bailian.key] == nil && env["OPENAI_API_KEY"] == nil)
+        #expect(LiveProviders.forApp(Bailian.live, planner: spec) == spec)
+        let recipients = Disclosure.recipients(provider: Doubao.name, liveProvider: spec, openAIKey: true)
+        #expect(recipients == [Doubao.recipient])
+        #expect(!Disclosure.Consent(accepted: [Bailian.recipient]).covers(recipients))
+        #expect(Disclosure.firstRun(recipients: recipients).contains("按句"))
     }
 
     @Test func qwenChinaUsesOneKeyAndNoInheritedEndpoints() {

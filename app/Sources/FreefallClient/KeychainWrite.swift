@@ -76,3 +76,16 @@ public enum BailianKeyImport {
         return insert(value)
     }
 }
+
+/// Read only from a pipe on first setup. An existing entry can be replaced
+/// only from the app's explicit Replace flow.
+public enum ArkKeyImport {
+    public static let flag = "--import-ark-key"
+    public static func run(arguments: [String], interactive: Bool, read: () -> String?,
+                           exists: () -> Bool = { KeychainStore.has(account: Doubao.key) },
+                           insert: (String) -> Bool = { KeychainStore.save($0, account: Doubao.key, replaceExisting: false) }) -> Bool {
+        guard arguments == [flag] else { return false }
+        return BailianKeyImport.run(arguments: [BailianKeyImport.flag], interactive: interactive,
+                                    read: read, exists: exists, insert: insert)
+    }
+}

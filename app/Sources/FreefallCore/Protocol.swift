@@ -136,6 +136,7 @@ public enum LiveProviders {
 
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?, planner: String? = nil) -> String {
+        if let planner, planner.hasPrefix("ark:") { return planner }
         if let planner, planner.hasPrefix("bailian:") { return Bailian.live }
         guard let s = spec, let vendor = s.split(separator: ":").first.map(String.init),
               appVendors.contains(vendor.lowercased()) else { return appDefault }

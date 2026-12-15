@@ -9,6 +9,15 @@ public enum Bailian {
     public static let host = "maas.qianwenaiapi.com"
 }
 
+/// Ark's Responses API consumes complete audio clips and returns text.
+public enum Doubao {
+    public static let name = "Doubao (Ark)"
+    public static let key = "ARK_API_KEY"
+    public static let model = "doubao-seed-2-2-turbo-261215"
+    public static let recipient = "火山方舟（豆包）"
+    public static let host = "ark.cn-beijing.volces.com"
+}
+
 /// Pure logic for starting the local brain from the app: which provider spec,
 /// which keys, which command, and what to tell the user when it fails.
 /// The process itself lives in FreefallClient/BrainProcess.swift.
@@ -22,6 +31,7 @@ public enum BrainLaunch {
         public let keyHint: String  // where to get a key, plain words
         /// Replays a fixed script without looking at the screen: dry run only.
         public var scripted: Bool { vendor == "fake" }
+        public var singleProvider: Bool { vendor == "bailian" || vendor == "ark" }
     }
 
     /// The mode a session really gets. The Demo model is always a dry run (its
@@ -44,6 +54,8 @@ public enum BrainLaunch {
                  defaultModel: "gemini-3.1-flash-lite", keyHint: "aistudio.google.com/apikey"),
         Provider(name: Bailian.name, vendor: "bailian", keyAccount: Bailian.key,
                  defaultModel: "qwen3-vl-plus", keyHint: "千问 AI 平台 · 实时语音使用 Qwen3.8-Omni-Flash-Realtime"),
+        Provider(name: Doubao.name, vendor: "ark", keyAccount: Doubao.key,
+                 defaultModel: Doubao.model, keyHint: "火山方舟北京 · 语音按句发送，由 Mac 朗读"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
@@ -61,7 +73,8 @@ public enum BrainLaunch {
     /// falls back to an offline checker without one). Other saved keys stay
     /// in the Keychain.
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
-        if provider(named: name).vendor == "bailian" { return [Bailian.key] }
+        let profile = provider(named: name)
+        if profile.singleProvider, let key = profile.keyAccount { return [key] }
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
@@ -82,12 +95,12 @@ public enum BrainLaunch {
     public static func childEnvironment(base: [String: String], keys: [String: String],
                                         providerSpec: String = "") -> [String: String] {
         let qianwen = providerSpec.hasPrefix("bailian:")
-        // Do not inherit endpoint overrides, proxy settings or credentials
-        // for other providers when launching the Qianwen-only profile.
+        let singleKey = qianwen ? Bailian.key : (providerSpec.hasPrefix("ark:") ? Doubao.key : nil)
+        // Isolate the two profiles from endpoint overrides and other keys.
         let system: Set<String> = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"]
-        var env = qianwen ? base.filter { system.contains($0.key) } : base
+        var env = singleKey != nil ? base.filter { system.contains($0.key) } : base
         if qianwen { env["FREEFALL_BAILIAN_PLATFORM"] = "qianwen" }
-        let given = keys.filter { !$0.value.isEmpty && (!qianwen || $0.key == Bailian.key) }
+        let given = keys.filter { !$0.value.isEmpty && (singleKey == nil || $0.key == singleKey) }
         for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["FREEFALL_EXIT_WITH_APP"] = "1"

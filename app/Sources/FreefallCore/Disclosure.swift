@@ -14,6 +14,7 @@ public enum Disclosure {
         case "anthropic": return "Anthropic"
         case "gemini", "gemini-live", "gemini-computer-use": return "Google"
         case "bailian": return Bailian.recipient
+        case "ark": return Doubao.recipient
         case "dashscope", "qwen", "qwen-omni": return "Alibaba Cloud"
         default: return nil
         }
@@ -58,6 +59,7 @@ public enum Disclosure {
     public static func recipients(provider: String, model: String? = nil, liveProvider: String?, openAIKey: Bool,
                                   localBaseURL: String? = nil) -> [String] {
         if BrainLaunch.provider(named: provider).vendor == "bailian" { return [Bailian.recipient] }
+        if BrainLaunch.provider(named: provider).vendor == "ark" { return [Doubao.recipient] }
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
@@ -115,6 +117,9 @@ public enum Disclosure {
 
     /// The first-run screen, shown once before any frame is sent.
     public static func firstRun(recipients: [String]) -> String {
+        if recipients == [Doubao.recipient] {
+            return "Freefall 会把所选画面、控件文字、指令和语音发给火山方舟（豆包）。开启连续语音后，Mac 在本机判断停顿，按句发送录音并朗读回复。后台模式会实际操作。"
+        }
         if recipients == [Bailian.recipient] {
             return "你选择的屏幕或应用画面、控件文字、任务和语音会发送给千问 AI 平台。开启 Live 后，千问会持续接收麦克风音频和定期截取的画面，并直接用语音回答。普通回复由 Mac 朗读。"
         }

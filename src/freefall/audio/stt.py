@@ -182,6 +182,9 @@ def make_stt(spec: str, config: Config) -> STT:
         return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor)
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"))
+    if vendor == "ark":
+        from ..providers.ark import ArkProvider
+        return ArkProvider(model, config)
     if vendor == "bailian":
         return BailianTranscription(model, config)
     raise ValueError(f"unknown STT {spec!r}")

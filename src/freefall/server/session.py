@@ -341,6 +341,8 @@ class Session:
                     detail = "cannot start the live session"
                     if self.cfg.provider.startswith("bailian:"):
                         detail = "千问 Live 未连接，请检查千问平台密钥、实时模型权限和网络。"
+                    if self.cfg.provider.startswith("ark:"):
+                        detail = "豆包连续语音未启动，请核对方舟密钥和当前模型。"
                     await self.emit("live.state", on=False, error=detail)
             case "live.stop":
                 await self.live_stop()
@@ -454,8 +456,10 @@ class Session:
         if self.stopping or self.job and not self.job.done():
             raise ValueError("busy, stop the active task first")
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, *, voice=None):
         self.idle()
+        if voice is not None and (voice is not self.live or not self.cfg.provider.startswith("ark:")):
+            raise ValueError("invalid audio session")
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
@@ -474,6 +478,11 @@ class Session:
         self.mode = mode or self.mode
         try:
             b = self.brain(provider, decider, planning=True)
+            if voice is not None:
+                b.voice = voice
+                if voice.history:
+                    b.hints.append("Earlier voice turns for reference only. Never repeat previous actions.\n" +
+                                   json.dumps(list(voice.history), ensure_ascii=False))
         except Exception:
             self.mode = previous
             raise
@@ -503,6 +512,8 @@ class Session:
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
                 del self.guide_history[:-GUIDE_HISTORY]
             self.tasks.note(result.summary or result.status, t.id)
+            if self.live is not None and getattr(b, "voice", None) is self.live and result.status in ("done", "asked"):
+                await self.live.completed(b, t.title, result.summary)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status not in ("done", "asked"):
@@ -597,6 +608,15 @@ class Session:
         if self.live is not None or self.guard_tripped():
             return
         cfg = self.cfg
+        spec = provider or cfg.live_provider
+        if cfg.provider.startswith("ark:") or (isinstance(spec, str) and spec.startswith("ark:")):
+            from ..live.ark import ArkConversation
+
+            self.live = ArkConversation(self, spec)
+            self.audio.clear()
+            await self.emit("live.state", on=True, provider=spec)
+            await self.label("Listening")
+            return
         backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
         grounder = None
         if cfg.grounder:
