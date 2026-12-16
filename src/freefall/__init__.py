@@ -1,3 +1,3 @@
-"""Freefall: open-source, model-agnostic voice-and-screen computer-use agent for macOS and Windows."""
+"""SeedDive by Starixs, a voice and screen assistant based on Freefall."""
 
-__version__ = "0.1.0"
+__version__ = "0.5.3"

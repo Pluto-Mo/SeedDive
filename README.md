@@ -29,6 +29,8 @@
 
 这是同一次连续语音会话的四轮实测。模型接收合成普通话和隔离测试窗口的画面，实际操作原生演示相册。视频用代码编排镜头、定位标记和配乐，压缩了等待时间。相册图片及配音由 AI 生成。没有使用私人照片，也没有操作系统「照片」图库。
 
+想自己试同一个相册？下载[旅拍演示相册源码](https://github.com/starixs/SeedDive/releases/download/v0.5.2-nc.1/SeedDive-Gallery-source.zip)，解压后在 `SeedDive-Gallery` 目录运行 `sh build.sh --open`。在主程序里把共享范围设为「仅一个应用」，选择 `SeedDiveFixture`。相册只使用内置示例图，退出后重置。
+
 ## 你来决定它能动手到哪一步
 
 | 模式 | 适合怎么说 | 实际行为 |
@@ -62,6 +64,8 @@ make open
 2. **先限制共享。** 在共享页或 Settings → Privacy 选「仅一个应用」，再选 **FixtureApp**。确认接收方和范围后同意。默认配置可能共享整个屏幕，请先核对。
 3. **按需授权。** 看画面需要屏幕录制，实际操作需要辅助功能，说话需要麦克风。若 macOS 提示退出重开，请按提示操作。只在系统要求时启用输入监控。
 4. **先试指导。** 等窗口显示就绪，问「请指出搜索按钮，不要点击」。能指对后，切到后台，说「在搜索框输入苹果，再点击 Search」。看到 `Results for 苹果` 后接着说「打开第二项」。
+
+**0.5.3 更新。** 按键语音和连续对话都可以单独说「请停一下」。像「停止播放」这样带有操作对象的句子会保留完整意思。将共享应用的所有窗口完整移到另一台已连接的显示器时，客户端会尝试恢复画面，并停止旧任务和录音。待新画面出现后请重新发出指令。
 
 按住 **Control + 空格** 说一句，松手提交。点浮窗麦克风开启连续语音，等到「正在听」后再说。说完停顿约 0.7 秒。切换模式或更换共享对象后，需要重新开麦。
 
@@ -100,7 +104,9 @@ SeedDive 由 [Starixs](https://github.com/starixs) 独立发布。项目基于 [
 
 ## 这一版验证了什么
 
-首发版面向 **macOS**。在独立检出的代码上，Python 测试 745 项通过、13 项按条件跳过。Swift 运行记录共 238 项，其中 3 项需要另外启用。GitHub 的 [macOS 安装与测试](https://github.com/starixs/SeedDive/actions/runs/49707314919) 通过。[跨平台测试](https://github.com/starixs/SeedDive/actions/runs/49707314909) 中 Windows Python 子任务有 56 项失败。Windows 和 Linux 的实验客户端不在这次 Mac 演示的验证范围内。
+本项目面向 **macOS**。0.5.3 的本地 Python 回归有 796 项通过、13 项跳过，Swift 运行记录共 242 项。用合成普通话「请停一下」调用真实模型，按键转写和连续对话两种路径都取消了模拟中的旧任务，均未生成新计划或控件操作。
+
+在独立检出的首发版本上，Python 测试 745 项通过、13 项按条件跳过。Swift 运行记录共 238 项，其中 3 项需要另外启用。GitHub 的 [macOS 安装与测试](https://github.com/starixs/SeedDive/actions/runs/49707314919) 通过。[跨平台测试](https://github.com/starixs/SeedDive/actions/runs/49707314909) 中 Windows Python 子任务有 56 项失败。Windows 和 Linux 的实验客户端不在这次 Mac 演示的验证范围内。
 
 ## 一起试试
 

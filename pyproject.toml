@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freefall"
-version = "0.1.0"
+version = "0.5.3"
 description = "SeedDive by Starixs, a macOS voice and screen assistant built on Freefall with Doubao Seed support"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0 AND MIT"
