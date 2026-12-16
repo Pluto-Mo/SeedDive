@@ -18,7 +18,7 @@
 
 **SeedDive 是一款基于 Freefall 的中文 Mac 语音助手。** 选好共享应用，用普通话告诉豆包你想做什么。它可以看屏幕、指出控件、预演步骤，也可以在你授权后点击和输入。想自己动手时，选「指导」，让它指给你看。
 
-**SeedDive is a Mandarin voice agent for macOS** built by Starixs. This desktop agent uses ByteDance Doubao Seed 2.2 Turbo for screen understanding and computer use. [Read the English guide](https://starixs.github.io/SeedDive/en/).
+**SeedDive is a Mandarin voice agent for macOS** built by Starixs. This desktop agent uses ByteDance Doubao Seed 2.2 Turbo for screen understanding and computer use. [English guide](https://starixs.github.io/SeedDive/en/) · [Compare the four Mandarin voice tests](https://starixs.github.io/SeedDive/en/voice-tests/)
 
 语音理解、看图、规划和核对结果都由字节跳动的国产模型 **Doubao Seed 2.2 Turbo** 处理，本机负责安全检查与执行。在 Mac 上配置火山方舟北京地域的 API Key，就能试用下面的旅拍相册。无需 OpenAI API Key 或 ChatGPT 订阅。
 
