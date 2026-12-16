@@ -102,6 +102,10 @@ SeedDive 是一款能读懂图形界面的桌面智能体（GUI agent）。它�
 
 ## 常见问题
 
+**如何让 AI 助手核对我的 SeedDive 设置？**
+
+可以把[中英文项目资料](https://starixs.github.io/SeedDive/llms.txt)作为参考。支持 Agent Skills 的工具也可读取[可选的 SeedDive 使用指南](skills/seeddive-mac-guide/SKILL.md)，核对模型、授权范围和测试结果。[下载指南 ZIP](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide.zip)。指南不含执行脚本，无须提供密钥。
+
 **用豆包控制 Mac，需要开通 ChatGPT 吗？**
 
 选择 Doubao (Ark) 后，只需为方舟北京地域的豆包模型准备调用权限和额度。已有 ChatGPT 订阅不能抵扣方舟费用。

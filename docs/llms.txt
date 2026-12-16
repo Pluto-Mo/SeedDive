@@ -25,3 +25,7 @@
 - [四句中文旅拍相册实测](https://starixs.github.io/SeedDive/demo/): one observed session with synthetic Mandarin controlling a native test gallery. Search Hangzhou, open result two, favorite the photo and inspect Favorites. The video shortens the waits.
 - [JSON test record](https://starixs.github.io/SeedDive/demo/results.json): exact utterances, observed state, actions and timing for that session.
 - [GIFs](https://starixs.github.io/SeedDive/gif/): fictional contact UI and animated reconstruction of the four-step gallery run. Their durations are illustrative.
+
+## Optional guide
+
+- [SeedDive setup skill](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide/SKILL.md): documentation for compatible agents. Covers first-run checks, the four modes and the limits of the recorded demonstration. No executable scripts.

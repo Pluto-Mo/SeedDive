@@ -48,6 +48,8 @@ In one session, synthetic Mandarin speech asked SeedDive to search for Hangzhou 
 
 ## Inspect the implementation
 
+The optional [SeedDive setup skill](skills/seeddive-mac-guide/SKILL.md) helps compatible tools explain permissions, configuration and test evidence. The [downloadable guide](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide.zip) includes no executable scripts or credentials.
+
 - [Doubao Seed computer-use provider](src/freefall/providers/ark.py) handles Volcengine Ark Responses, multimodal inputs and plan generation.
 - [Hands-free voice processing](src/freefall/live/ark.py) handles utterance boundaries and interruption.
 - [Native Swift client](app/Sources/FreefallClient) and [Mandarin controls](app/Sources/FreefallApp/ArkBar.swift) connect to the local [Python execution loop](src/freefall/brain/loop.py).
