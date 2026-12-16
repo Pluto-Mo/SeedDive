@@ -1,5 +1,12 @@
-# SeedDive 发布资料
+# SeedDive 文档与演示
 
-请从 [SeedDive 使用说明](../README.md)、[豆包配置](../DOUBAO.zh-CN.md)、[安全与隐私](../SECURITY.md) 和 [许可范围](../NOTICE.md) 开始。
+- [中文项目主页](https://starixs.github.io/SeedDive/) · [English](https://starixs.github.io/SeedDive/en/) · [代码仓库](https://github.com/starixs/SeedDive)
+- [macOS 安装与方舟设置](../DOUBAO.zh-CN.md) · [豆包语音控制原理](https://starixs.github.io/SeedDive/how-it-works/) · [数据与隐私](../SECURITY.md)
+- [四轮实测](seeddive/DEMO.md) · [操作记录 JSON](seeddive/demo-results.json) · [38.5 秒视频](https://starixs.github.io/SeedDive/demo/) · [可下载的动图](https://starixs.github.io/SeedDive/gif/)
+- [项目事实索引](llms.txt) · [许可与上游署名](../NOTICE.md)
 
-本目录的 `seeddive/` 存放 Starixs 本次发布资料。其余旧版网页来自 Freefall，保留供追溯历史。那些网页中的下载地址、授权与功能描述指向上游版本。Starixs 发布版的许可与使用方法以本仓库根目录文档为准。
+## 网站维护
+
+项目站发布自 [gh-pages 分支](https://github.com/starixs/SeedDive/tree/gh-pages)。变更模型、安装方式、版本或授权时，请核对中英文项目页、使用说明、站点地图和项目事实索引。网页和 README 直接说明重要事实，阅读无需登录或运行应用。
+
+最初随 [Freefall](https://github.com/walidboulanouar/freefall) 继承的独立网站保存在[不可变的历史快照](https://github.com/starixs/SeedDive/tree/55a16b30c84f832e4c9b3e62f25f71a7e5bd09b3/docs)。该站介绍上游的产品和许可。本仓库的使用范围以 [NOTICE.md](../NOTICE.md) 为准。原有提交与 MIT 授权均保留。
