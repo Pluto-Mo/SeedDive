@@ -1,24 +1,34 @@
+<h1 align="center"><img src="docs/seeddive/mark.png" alt="" width="36" align="absmiddle"> SeedDive</h1>
+
+<p align="center"><strong>说话，你就明白了。</strong></p>
+
+<p align="center">Starixs 首个以字节豆包 Seed 驱动全套模型任务、对标 OpenAI SkyDive 的中文桌面助手。</p>
+
 <p align="center">
-  <img src="docs/seeddive/cover.jpg" width="100%" alt="SeedDive · 说话，你就明白了。用字节豆包 Seed 声控你的 Mac。">
+  <a href="https://starixs.github.io/SeedDive/gif/"><img src="docs/seeddive/preview.gif" width="500" alt="你开口，豆包动手。听到「找到林小满，标个星」，橙色助手搜索姓名，点亮星标。"></a>
+  <br>
+  <sub>7.6 秒 · 通讯录交互示意，联系人均为虚构。点击动图可暂停、回放或下载高清版。</sub>
 </p>
 
-# SeedDive · 说话，你就明白了。
-
-**Starixs 首个以字节豆包 Seed 驱动全套模型任务、对标 OpenAI SkyDive 的中文桌面助手。**
+<p align="center">
+  <strong><a href="#install">在 Mac 上安装</a>　·　<a href="https://starixs.github.io/SeedDive/gif/#album">看连续四句</a>　·　<a href="https://starixs.github.io/SeedDive/">38.5 秒有声演示</a>　·　<a href="#credits">Freefall 贡献记录</a></strong>
+</p>
 
 在 Mac 上用普通话说出需求，豆包看着你选的应用，帮你找控件、填内容、点击按钮。要是只想知道该点哪里，就选「指导」，让它指给你看。
 
-从听懂语音、看懂画面，到规划下一步、判断风险和核对结果，这条链路只用 **Doubao Seed 2.2 Turbo** 一个国产模型。配一把火山方舟北京地域的 API Key，就能跑下面的示例。无需 OpenAI API Key 或 ChatGPT 订阅。
-
-**[看 38.5 秒演示](https://starixs.github.io/SeedDive/)　·　[在 Mac 上安装](#install)　·　[逐步实测记录](docs/seeddive/DEMO.md)　·　[Freefall 贡献记录](#credits)**
+从听懂语音、看懂画面，到规划下一步、判断风险和核对结果，这条链路只用 **Doubao Seed 2.2 Turbo** 一个国产模型。在 Mac 上配置火山方舟北京地域的 API Key，就能试用下面的旅拍相册。无需 OpenAI API Key 或 ChatGPT 订阅。
 
 > **源码公开，禁止未经授权的商业使用。** Starixs 有权许可的新增部分采用 [PolyForm Noncommercial 1.0.0](LICENSE)。上游和既有 MIT 授权继续有效。[查看许可范围](NOTICE.md)
 
 ## 连说四句话，收藏一张西湖日落
 
-[![四句中文演示，搜索杭州、打开第二张、收藏照片、打开收藏夹复核。点击观看有声视频。](docs/seeddive/preview.gif)](https://starixs.github.io/SeedDive/)
+<p align="center">
+  <a href="https://starixs.github.io/SeedDive/gif/#album"><img src="docs/seeddive/gallery.gif" width="560" alt="搜杭州、打开第二张、收藏，再打开收藏夹核对《西湖日落》。"></a>
+  <br>
+  <sub>14.6 秒 · 按同一场豆包实测的四句指令和执行结果重绘。动画压缩了等待时间。</sub>
+</p>
 
-**[在线观看 · 可按语音指令跳转](https://starixs.github.io/SeedDive/)**　·　**[下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[仓库内视频](docs/seeddive/demo.mp4)　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
+**[观看有声演示 · 可按语音指令跳转](https://starixs.github.io/SeedDive/)**　·　**[下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[仓库内视频](docs/seeddive/demo.mp4)　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
 
 | 我说的话 | 这一次，Mac 上发生了什么 |
 | --- | --- |
@@ -27,7 +37,7 @@
 | 「把这张加入收藏。」 | 收藏按钮从「加入收藏」变成了「已收藏」。 |
 | 「打开我的收藏，我想看一下。」 | 收藏夹里有且只有 1 张，正是《西湖日落》。 |
 
-这是同一次连续语音会话的四轮实测。模型接收合成普通话和隔离测试窗口的画面，实际操作原生演示相册。视频用代码编排镜头、定位标记和配乐，压缩了等待时间。相册图片及配音由 AI 生成。没有使用私人照片，也没有操作系统「照片」图库。
+四轮实测都在同一次语音会话中完成。豆包接收合成普通话和隔离窗口的画面，实际操作 Mac 上的原生演示相册。上方 GIF 为交互动效，有声视频使用实测画面剪辑。想核对每步执行了什么，可以查看[原始画面和响应耗时](docs/seeddive/DEMO.md)。相册图片及配音由 AI 生成，未使用私人照片或系统「照片」图库。
 
 想自己试同一个相册？下载[旅拍演示相册源码](https://github.com/starixs/SeedDive/releases/download/v0.5.2-nc.1/SeedDive-Gallery-source.zip)，解压后在 `SeedDive-Gallery` 目录运行 `sh build.sh --open`。在主程序里把共享范围设为「仅一个应用」，选择 `SeedDiveFixture`。相册只使用内置示例图，退出后重置。
 
