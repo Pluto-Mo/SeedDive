@@ -134,17 +134,20 @@ SeedDive 对标 OpenAI Skydive 的语音桌面操作体验。仓库公开源码�
 
 SeedDive 由 [Starixs](https://github.com/starixs) 独立发布。项目基于 [Freefall](https://github.com/walidboulanouar/freefall)，由其贡献者、[豆包适配代码的作者 @jiangjiangshishi123](https://github.com/walidboulanouar/freefall/pull/396) 发起。我们想让更多中国开发者用母语、用身边就能接入的国产模型，把语音操作电脑做得真正好用。
 
-[![GitHub Freefall 贡献者榜截图，2026 年 12 月 16 日，jiangjiangshishi123 位列第 8，3 笔提交](docs/seeddive/contributors.png)](https://github.com/walidboulanouar/freefall/graphs/contributors)
+[![Freefall 贡献者图表，右下角 jiangjiangshishi123，4 笔提交，第 9 位](docs/seeddive/contributors-4-commits.jpg)](https://github.com/walidboulanouar/freefall/graphs/contributors)
 
-2026 年 12 月 16 日，截图中的账号位列 **第 8**，显示 **3 笔提交**。排名会变。下面三笔上游主线提交均保留了共同作者记录。
+**4 笔共同署名提交，5 项改动进入 Freefall 主线。** 2026 年 12 月 16 日 23:08（北京时间）截图中，账号在右下角，位列第 9。名次会变化。[查看此前第 8 位、3 笔提交的快照](docs/seeddive/contributors.png)。
 
 | 主线提交 | 收录的贡献 |
 | --- | --- |
 | [a6bd2ef](https://github.com/walidboulanouar/freefall/commit/a6bd2ef7f8ec3f9546e16b10a73d0e1864678286) | 录屏启动失败时向用户说明原因，见 [#436](https://github.com/walidboulanouar/freefall/pull/436)。 |
 | [e927745](https://github.com/walidboulanouar/freefall/commit/e92774592e0f7502c630040acdf3fe2df6da1872) | 后台全选的首版修复和规划期间接管前台任务，见 [#540](https://github.com/walidboulanouar/freefall/pull/540) 与 [#541](https://github.com/walidboulanouar/freefall/pull/541)。 |
 | [8189603](https://github.com/walidboulanouar/freefall/commit/818960335a6a40b18035f57f6173a510d3bdac7c) | 修复多声道麦克风转成单声道后可能静音的问题，见 [#713](https://github.com/walidboulanouar/freefall/pull/713)。 |
+| [2c67a77](https://github.com/walidboulanouar/freefall/commit/2c67a77efcbe2b9241bc88e3819b78595f016530) | Live 批量操作超出上限时拒绝整批，避免仅执行部分动作却报告成功。[#1118 的采纳确认](https://github.com/walidboulanouar/freefall/pull/1118#issuecomment-7774644832)。 |
 
-豆包适配已单独向上游提交 [#396](https://github.com/walidboulanouar/freefall/pull/396)。本仓库包含完整中文浮窗和按句连续对话，功能范围与上游 PR 有区别。感谢 Freefall 作者和所有贡献者。SeedDive 是社区独立项目，与字节跳动、火山引擎及 OpenAI 无官方隶属或背书关系。
+此外，发起人报告并复测了 [#1039 应用重连后任务编号复用](https://github.com/walidboulanouar/freefall/issues/1039)。[原作者确认已修复](https://github.com/walidboulanouar/freefall/issues/1039#issuecomment-7770880206)。这项反馈单独记录，不额外计入共同署名提交。
+
+上游的豆包适配分为 [#396 屏幕规划与按键语音](https://github.com/walidboulanouar/freefall/pull/396) 和 [#988 可打断的连续语音](https://github.com/walidboulanouar/freefall/pull/988)。它们单独评审。上面的 4 笔署名记录未把这两个 PR 计入。感谢 Freefall 作者和所有贡献者。SeedDive 是社区独立项目，与字节跳动、火山引擎及 OpenAI 无官方隶属或背书关系。
 
 ## 这一版验证了什么
 
