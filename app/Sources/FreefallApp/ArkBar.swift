@@ -55,7 +55,7 @@ extension InputMode {
     var arkHint: String {
         switch self {
         case .guide: return "指给你看，由你操作。"
-        case .dryRun: return "模拟所有步骤，不会实际点击或输入。"
+        case .dryRun: return "模拟操作，不实际点击。移动鼠标可接管。"
         case .drive: return "实际操作你的键鼠，移动鼠标可接管。"
         case .background: return "实际操作目标应用，鼠标保持原位。"
         }

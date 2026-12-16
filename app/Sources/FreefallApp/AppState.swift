@@ -851,8 +851,9 @@ final class AppState: ObservableObject {
             if self.usesArk && self.live && l.label == "Listening" {
                 self.barDetail = ArkSpeechCaption.afterListeningResumes(self.barDetail)
             }
-            if self.usesArk && l.label == "Paused" {
-                self.barDetail = self.live ? "本轮操作已暂停，语音仍开启。请说新指令。" : "操作已暂停，可以发送新指令。"
+            if self.usesArk && l.label == "Paused" && self.arkCaptureIssue == nil {
+                let reason = s.pausedByInput ? "检测到键鼠接管，本轮已暂停。" : "操作已暂停。"
+                self.barDetail = reason + (self.live ? "语音仍开启，请说新指令。" : "可以发送新指令。")
             }
         }
         s.events.task = { [weak self, weak s] t in

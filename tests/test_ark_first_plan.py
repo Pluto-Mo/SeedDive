@@ -623,6 +623,7 @@ def test_after_stop_even_same_tick_audio_waits_for_a_newer_frame(cfg, monkeypatc
 @pytest.mark.parametrize("error, hint", [
     ("selection_unverified", "选中"), ("replacement_unverified", "替换"),
     ("off_target_app", "共享应用"), ("observation_changed", "画面"),
+    ("off_target_window", "遮挡"), ("no_target_app", "已退出"),
 ])
 def test_failed_input_displays_only_the_safe_reason(monkeypatch, cfg, error, hint):
     async def run():

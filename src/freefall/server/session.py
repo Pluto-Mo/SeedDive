@@ -37,6 +37,8 @@ def _ark_error(detail, fallback):
         "selection_unverified": "没有选中原来的文字，已停止。请让输入框可见后再试。",
         "replacement_unverified": "没有确认替换结果，已停止。请核对输入框内容。",
         "off_target_app": "共享应用不在最前面。请先切回该应用，核对内容后再操作。",
+        "off_target_window": "点击位置被遮挡或超出共享窗口，已停止。请让目标控件完整显示后重试。",
+        "no_target_app": "共享应用可能已退出。请重新打开并确认共享目标。",
         "stale_target": "目标控件已变化，旧操作已停止。请确认当前位置。",
         "observation_changed": "画面或共享窗口已变化，未继续执行旧指令。",
         "max_turns": "已达到本轮操作次数上限。请核对结果，再决定是否继续。",

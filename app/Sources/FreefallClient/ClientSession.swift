@@ -96,6 +96,7 @@ public final class ClientSession {
     public private(set) var stopped = false
     private var planning = false
     private var takeoverPending = false
+    public private(set) var pausedByInput = false
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
@@ -627,6 +628,7 @@ public final class ClientSession {
                 // Planning can last several seconds before a command id exists.
                 // A confirmation is deliberately interactive, so exclude it.
                 planning = l.label == "Thinking" || l.label == "Working"
+                pausedByInput = l.label == "Paused" && takeoverPending && !stopped
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
