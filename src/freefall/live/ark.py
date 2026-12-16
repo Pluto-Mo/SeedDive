@@ -108,8 +108,12 @@ class ArkConversation:
                               message=f"单次语音已达 {self.max_seconds} 秒，未发送。请停顿后分成短句重说。")
 
     def _begin(self):
-        # Invalidate now, even when the peer is slow to acknowledge HTTP
-        # cancellation. Keep receiving the new utterance during cleanup.
+        """Start Doubao voice interruption (barge-in) at local speech onset.
+
+        Invalidate the previous turn before waiting for HTTP cancellation so
+        late transcripts cannot start a job. Keep collecting the new utterance
+        during cleanup. The transcript is checked for a stop phrase in _turn.
+        """
         s = self.s
         if s.stopping or (s.job and not s.job.done() and s.job is not self.owned_job and s.job is not s.user_job):
             self.discard = True  # a separate text/MCP task owns the session

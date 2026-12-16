@@ -51,7 +51,7 @@ In one session, synthetic Mandarin speech asked SeedDive to search for Hangzhou 
 The optional [SeedDive setup skill](skills/seeddive-mac-guide/SKILL.md) helps compatible tools explain permissions, configuration and test evidence. The [downloadable guide](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide.zip) includes no executable scripts or credentials.
 
 - [Doubao Seed computer-use provider](src/freefall/providers/ark.py) handles Volcengine Ark Responses, multimodal inputs and plan generation.
-- [Hands-free voice processing](src/freefall/live/ark.py) handles utterance boundaries and interruption.
+- [Doubao voice interruption (barge-in)](src/freefall/live/ark.py) starts at local speech onset. The [interruption tests](tests/test_ark_interrupt.py) check that late transcripts and canceled plans cannot replay a command. [Stop phrase tests](tests/test_ark_first_plan.py) cover both push-to-talk and continuous voice input.
 - [Native Swift client](app/Sources/FreefallClient) and [Mandarin controls](app/Sources/FreefallApp/ArkBar.swift) connect to the local [Python execution loop](src/freefall/brain/loop.py).
 
 Read [security and privacy](SECURITY.md) before using sensitive windows. Voice, screenshots, interface labels and context can leave your Mac. Keep risk confirmations on. Never post an API key or personal screen capture in an issue.
