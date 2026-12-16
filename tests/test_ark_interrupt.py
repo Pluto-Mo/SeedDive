@@ -2,14 +2,18 @@
 
 import asyncio
 import json
+import math
+import random
+import struct
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from freefall.config import Config
 from freefall.commands import parse_line
-from freefall.live.ark import ArkConversation
 from freefall.providers.ark import MODEL
-from freefall.server.session import Session
+from freefall.server.session import HEADER, Session
 from freefall.server.dispatch import WireSink
 from freefall.types import Frame
 
@@ -208,3 +212,365 @@ def test_after_the_audio_limit_the_next_whole_sentence_is_accepted(monkeypatch):
 
     for tail in (0, 2, 25, 750):
         asyncio.run(run(tail))
+
+
+def span(ms, sample=0):
+    return sample.to_bytes(2, "little") * (24 * ms)
+
+
+@pytest.mark.parametrize("lead,onset", [(800, 20), (820, 20), (0, 40), (0, 80), (0, 120)])
+def test_stop_drops_speech_even_before_the_vad_opens(monkeypatch, lead, onset):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            # Depending on the packet boundary the first 20 ms can still be
+            # outside the VAD or already part of a 40 ms block.
+            a.feed_audio(span(lead, 1) + span(onset, 8192))
+            await s.stop()
+            frame(s)
+            a.feed_audio(span(240, 4096) + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+            assert not s.job and not a.discard
+            phrase(a)
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            clip = a.backend.transcribe.await_args.args[0]
+            assert VOICE in clip and span(1, 4096) not in clip and span(1, 8192) not in clip
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("leading_silence", [0, 20, 820])
+def test_stop_during_quiet_keeps_the_next_command(monkeypatch, leading_silence):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            a.feed_audio(span(leading_silence, 1))
+            await s.stop()
+            frame(s)
+            phrase(a)
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert span(1, 1) not in a.backend.transcribe.await_args.args[0]
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("gap", [0, 1, 96002], ids=["onset", "odd", "oversize"])
+def test_second_stop_counts_only_silence_after_the_cut(monkeypatch, gap):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            a.feed_audio(span(800))
+            if gap:
+                with pytest.raises(ValueError):
+                    a.feed_audio(bytes(gap))
+            else:
+                a.feed_audio(span(20, 8192))
+            await s.stop()
+            a.feed_audio(span(680))
+            await s.stop()
+            assert a.discard
+            a.feed_audio(span(20))
+            await s.stop()
+            assert not a.discard
+            frame(s)
+            phrase(a)
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("pause_ms", [300, 320, 700, 740, 2000])
+def test_first_new_phrase_at_exact_pause_without_a_second_stop(monkeypatch, pause_ms):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        a.vad.hangover_ms = pause_ms
+        try:
+            a.feed_audio(span(20, 8192))
+            await s.stop()
+            frame(s)
+            a.feed_audio(span(40, 4096))
+            a.feed_audio(span(pause_ms))
+            packets(a, VOICE, 10)
+            packets(a, SILENCE, 51)
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            pcm = a.backend.transcribe.await_args.args[0]
+            assert span(400, 9216) in pcm
+            assert span(1, 4096) not in pcm and span(1, 8192) not in pcm
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+def tone(ms, peak=6000):
+    return b"".join(struct.pack("<h", round(peak * math.sin(math.tau * i / 120))) for i in range(ms * 24))
+
+
+async def microphone(s, pcm):
+    await s.receive(HEADER.pack(2, 1.0, 1) + pcm)
+
+
+@pytest.mark.parametrize("tail_ms", [0, 1, 5, 10, 20, 30, 35, 39, 40, 60])
+def test_speech_can_resume_a_full_pause_after_a_mid_block_tail(monkeypatch, tail_ms):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, tone(120))
+            await s.stop()
+            frame(s)
+            fresh = tone(400, 9100)
+            pcm = tone(tail_ms) + span(700) + fresh + span(880)
+            for i in range(0, len(pcm), len(VOICE)):
+                await microphone(s, pcm[i:i + len(VOICE)])
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert fresh in a.backend.transcribe.await_args.args[0]
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("offset", [0, 20])
+def test_quiet_onset_in_a_mixed_block_still_cuts_the_old_sentence(monkeypatch, offset):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, span(800 + offset) + tone(20, 340))
+            await s.stop()
+            frame(s)
+            await microphone(s, tone(240) + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+            assert not a.discard
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad", [
+    HEADER.pack(2, 1.0, 1) + b"x",
+    HEADER.pack(2, 1.0, 1) + bytes(96002),
+    HEADER.pack(2, -1.0, 1) + VOICE,
+    HEADER.pack(2, float("nan"), 1) + VOICE,
+    bytes([2]),
+], ids=["odd", "oversized", "negative-ts", "nan-ts", "short-header"])
+def test_rejected_audio_at_session_boundary_requires_a_new_pause(monkeypatch, bad):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, span(800))
+            with pytest.raises((ValueError, struct.error)):
+                await s.receive(bad)
+            await s.stop()
+            frame(s)
+            await microphone(s, tone(240) + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+            phrase(a)
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("peak", [340, 6000])
+def test_stop_remembers_a_mixed_onset_after_it_leaves_pre_roll(monkeypatch, peak):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, span(800) + tone(20, peak) + span(420))
+            await s.stop()
+            frame(s)
+            assert a.discard
+            await microphone(s, span(280) + VOICE * 10 + span(800))
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("extra_samples", [6, 12, 18])
+def test_tail_can_end_between_milliseconds(monkeypatch, extra_samples):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, tone(120))
+            await s.stop()
+            frame(s)
+            tail = tone(21)[:2 * (480 + extra_samples)]
+            await microphone(s, tail + span(700) + VOICE * 10 + span(840))
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert VOICE * 10 in a.backend.transcribe.await_args.args[0]
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+def test_quiet_onset_just_before_the_pause_finishes_is_still_discarded(monkeypatch):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, tone(120))
+            await s.stop()
+            frame(s)
+            await microphone(s, span(697) + tone(20, 340) + tone(240) + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+def test_cut_at_max_duration_counts_silence_inside_the_final_packet(monkeypatch):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            long_audio = tone(29980) + span(700) + VOICE * 10 + span(880)
+            for i in range(0, len(long_audio), 96000):
+                await microphone(s, long_audio[i:i + 96000])
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert VOICE * 10 in a.backend.transcribe.await_args.args[0]
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+def room_tone(kind, ms):
+    rng = random.Random(6)
+    level = 0.0
+    pcm = bytearray()
+    for i in range(ms * 24):
+        if kind == "hum":
+            level = 220 * math.sin(math.tau * i / 240)
+        elif kind == "fan":
+            level = .85 * level + rng.gauss(0, 86)
+        else:
+            level = rng.gauss(0, 150)
+        pcm.extend(struct.pack("<h", round(level)))
+    return bytes(pcm)
+
+
+@pytest.mark.parametrize("kind", ["hum", "fan", "white"])
+@pytest.mark.parametrize("lead_ms,tail_ms", [(0, 40), (2000, 40), (0, 20)])
+def test_low_room_noise_does_not_keep_restarting_the_pause(monkeypatch, kind, lead_ms, tail_ms):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, span(lead_ms))
+            await microphone(s, tone(20))
+            await s.stop()
+            frame(s)
+            await microphone(s, span(tail_ms, 4096) + room_tone(kind, 700) + VOICE * 10 + span(800))
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            pcm = a.backend.transcribe.await_args.args[0]
+            assert VOICE * 10 in pcm and span(1, 4096) not in pcm
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["hum", "fan", "white"])
+def test_room_noise_does_not_let_through_an_interrupted_command(monkeypatch, kind):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, tone(120))
+            await s.stop()
+            frame(s)
+            # A short, audible onset just inside the boundary is still part of
+            # the cancelled command, even with a quiet fan in the background.
+            await microphone(s, room_tone(kind, 697) + tone(20, 1200) + VOICE * 10 + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+            phrase(a)
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("setup", ["rising", "falling", "silent"])
+def test_soft_speech_during_a_change_in_room_tone_is_not_a_new_command(monkeypatch, setup):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            if setup == "rising":
+                await microphone(s, tone(20, 120) + tone(20, 340))
+                pending = b""
+            else:
+                await microphone(s, tone(120))
+                if setup == "falling":
+                    pending = room_tone("white", 600) + tone(97, 40)
+                else:
+                    pending = room_tone("hum", 657) + span(40)
+                pending += tone(20, 340)
+            await s.stop()
+            frame(s)
+            await microphone(s, pending + tone(240) + span(800))
+            if a.turn is not None:
+                await a.turn
+            a.backend.transcribe.assert_not_awaited()
+            assert not a.discard
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("offset_ms", [5, 10, 20, 697])
+def test_another_stop_during_room_tone_does_not_move_the_boundary(monkeypatch, offset_ms):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, tone(120))
+            await s.stop()
+            room = room_tone("hum", 700)
+            await microphone(s, room[:48 * offset_ms])
+            await s.stop()
+            frame(s)
+            await microphone(s, room[48 * offset_ms:] + VOICE * 10 + span(800))
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert VOICE * 10 in a.backend.transcribe.await_args.args[0]
+        finally:
+            await s.close()
+    asyncio.run(run())

@@ -240,13 +240,20 @@ class Session:
         await self.emit("computer.label.updated", label=self.status)
 
     def media(self, msg):
-        kind, ts, seq = HEADER.unpack_from(msg)
-        if not math.isfinite(ts) or ts < 0:
-            raise ValueError('invalid timestamp')
-        payload = msg[HEADER.size :]
-        if kind == 2 and self.live is not None:
-            if len(payload) % 2:
+        try:
+            kind, ts, seq = HEADER.unpack_from(msg)
+            if not math.isfinite(ts) or ts < 0:
+                raise ValueError('invalid timestamp')
+            payload = msg[HEADER.size :]
+            if kind == 2 and self.live is not None and len(payload) % 2:
                 raise ValueError("invalid PCM16")
+        except (struct.error, ValueError):
+            if msg[:1] == b"\x02" and self.live is not None:
+                from ..live.ark import ArkConversation
+                if isinstance(self.live, ArkConversation):
+                    self.live.audio_gap()
+            raise
+        if kind == 2 and self.live is not None:
             self.live.feed_audio(payload)
             return
         if kind == 2:

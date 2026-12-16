@@ -58,8 +58,8 @@ class ArkConversation:
         self.vad = EnergyVAD(rate=self.rate, hangover_ms=max(300, min(2000, self.s.cfg.live_silence_ms)),
                              max_utterance_s=self.max_seconds)
         self.partial = bytearray()
+        self.pause_due = 0  # No previous speech, so the first request needs no leading pause.
         self.discard = False
-        self.speaking = False
 
     def feed_audio(self, pcm):
         if self.closed:
@@ -67,36 +67,38 @@ class ArkConversation:
         # Work in 40 ms blocks even if a non-Swift client batches its audio.
         n = self.rate * 2 // 25
         if len(pcm) % 2 or len(pcm) > self.rate * 2 * 2:
-            self._reset()
+            self.audio_gap()
             raise ValueError("请传入完整的 16 位单声道麦克风音频分片。")
         self.partial.extend(pcm)
-        while len(self.partial) >= n:
-            block = bytes(self.partial[:n])
-            del self.partial[:n]
+        while self.partial:
+            # The default 700 ms pause ends halfway through a 40 ms block.
+            # Check the last 20 ms separately so new speech cannot erase it.
+            size = min(n, self.pause_due * 2) if self.discard else n
+            if len(self.partial) < size:
+                break
+            block = bytes(self.partial[:size])
+            del self.partial[:size]
+            self.pause_due = self.vad.pause_remaining(block, self.pause_due, discarding=self.discard)
+            if self.discard:
+                self.discard = self.pause_due > 0
+                continue
             for event in self.vad.feed(block, partials=False):
                 if event.kind == "start":
-                    self.speaking = True
-                    if not self.discard:
-                        self._begin()
+                    self._begin()
                 if event.kind != "end":
                     continue
-                self.speaking = False
                 too_long = len(event.pcm) >= self.rate * 2 * self.max_seconds
-                ignore = self.discard or too_long or self.s.stopping
-                if too_long and not self.discard and not self.s.stopping:
+                ignore = too_long or self.s.stopping
+                if too_long and not self.s.stopping:
                     notice = asyncio.create_task(self._length_notice(self.generation, self.ready))
                     self.transitions.add(notice)
                     notice.add_done_callback(self.transitions.discard)
                 # A 30-second cutoff is not an utterance boundary. Discard
                 # the rest of that sentence up to a real pause.
-                self.discard = too_long
+                self.discard = too_long and self.pause_due > 0
                 if not ignore:
                     self.turn = asyncio.create_task(self._turn(event.pcm, self.generation, self.ready,
                                                               self.epoch, self.mode))
-            # After a forced cutoff, a pause alone doesn't produce another
-            # VAD end event. Don't throw away the next complete request.
-            if self.discard and self.vad.paused:
-                self.discard = False
 
     async def _length_notice(self, generation, ready):
         if ready is not None:
@@ -116,7 +118,9 @@ class ArkConversation:
         """
         s = self.s
         if s.stopping or (s.job and not s.job.done() and s.job is not self.owned_job and s.job is not s.user_job):
-            self.discard = True  # a separate text/MCP task owns the session
+            # A separate text/MCP task owns the session.
+            self.vad.clear_utterance()
+            self.discard = self.pause_due > 0
             return
         self.generation += 1
         s.ark_epoch += 1
@@ -217,15 +221,26 @@ class ArkConversation:
             if self._current(generation) and not (s.job and not s.job.done()):
                 await s.label("Listening")
 
+    def audio_gap(self):
+        """Do not turn the audio following a missing packet into a command."""
+        self._discard_audio(gap=True)
+
+    def _discard_audio(self, *, gap: bool = False):
+        # A second Stop during the same pause must not split a short slice
+        # of room noise off from the block that will classify it.
+        if self.discard and not gap:
+            return
+        # Stop may arrive after the first syllable but before a full block.
+        pending = None if gap else bytes(self.partial)
+        self.pause_due = self.vad.pause_remaining(pending, self.pause_due)
+        self.vad.clear_utterance()
+        self.partial.clear()
+        self.discard = self.pause_due > 0
+
     def cancel_tools(self):
         self.generation += 1
         self.first_plan = None
-        if (self.speaking or self.discard) and not self.closed:
-            # Don't let the remainder of an interrupted sentence become a
-            # fresh command, e.g. losing the word "don't" before a click.
-            self.discard = True
-        else:
-            self._reset()
+        self._discard_audio()
         if self.turn and not self.turn.done() and self.turn is not asyncio.current_task():
             self.turn.cancel()
 

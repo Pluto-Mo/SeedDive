@@ -49,6 +49,63 @@ class EnergyVAD:
         """A complete pause, even when a length cutoff closed the last utterance."""
         return self._silent_samples * 1000 >= self.hangover_ms * self.rate
 
+    def _speech_level(self) -> float:
+        db = max(self.min_db, self.noise_db + self.margin_db)
+        return 32768 * 10 ** (db / 20)
+
+    def _pause_level(self, samples: memoryview, *, discarding: bool) -> float:
+        """Distinguish short speech from peaks in otherwise steady room tone."""
+        level = self._speech_level()
+        # Use the entire block, including the fraction before a pause boundary.
+        # Compare at least two parts to keep a soft, rising syllable audible.
+        span = max(1, self.rate // 100)
+        size = len(samples)
+        if size < max(2, span):
+            return level
+        count = max(2, size // span)
+        parts = (samples[i * size // count:(i + 1) * size // count] for i in range(count))
+        powers = [sum(v * v for v in part) / len(part) for part in parts]
+        low, high = min(powers), max(powers)
+        mean = sum(powers) / count
+        if discarding and mean < level * level:
+            # feed() is suspended. Follow a rising floor gradually, but drop
+            # it immediately if the fan stops, including on digital silence.
+            current = max(self.noise_db, self.min_db - self.margin_db)
+            db = 10 * math.log10(max(1, mean) / 32768**2)
+            quietest = 10 * math.log10(max(1, low) / 32768**2)
+            self.noise_db = min(quietest, 0.95 * current + 0.05 * db)
+            level = self._speech_level()
+        # Only use a local floor if the parts stay within 6 dB of one another.
+        if high <= 4 * low and mean < level * level:
+            return max(level, math.sqrt(low) * 10 ** (self.margin_db / 20))
+        if powers[-1] < powers[0] and high > 4 * level * level:
+            # A loud tail and a quiet fan can share one block. Keep the speech
+            # peak above the threshold and count the trailing room tone.
+            return min(math.sqrt(high) * 0.75, level * 4)
+        return level
+
+    def pause_remaining(self, pcm: bytes | None, remaining: int, *, discarding: bool = False) -> int:
+        """Track a cut sentence independently of the short transcription pre-roll.
+
+        Use 1 ms energy windows to detect a quiet onset mixed with silence.
+        Within the last voiced window, count trailing quiet samples so the
+        next sentence can start exactly at the pause boundary.
+        """
+        pause = (self.hangover_ms * self.rate + 999) // 1000
+        if pcm is None:  # Missing audio breaks any preceding run of silence.
+            return pause
+        samples = memoryview(pcm).cast("h")
+        gate = self._speech_level()
+        level = self._pause_level(samples, discarding=discarding)
+        width = max(1, self.rate // 1000)
+        for end in range(len(samples), 0, -width):
+            start = max(0, end - width)
+            if sum(v * v for v in samples[start:end]) > (end - start) * level * level:
+                while end > start and abs(samples[end - 1]) <= min(level, gate):
+                    end -= 1
+                return max(0, pause - (len(samples) - end))
+        return max(0, remaining - len(samples))
+
     def feed(self, pcm: bytes, *, partials: bool = True) -> list[VADEvent]:
         # Count PCM16 samples so fractional milliseconds survive across chunks.
         samples = len(pcm) // 2
@@ -73,11 +130,14 @@ class EnergyVAD:
             out.append(VADEvent("speech", bytes(self._buf), self._t))
         if self.paused or len(self._buf) / 2 / self.rate >= self.max_utterance_s:
             out.append(VADEvent("end", bytes(self._buf), self._t))
-            self._active = False
-            self._voiced_samples = 0
-            self._buf = bytearray()
-            self._pre = []
+            self.clear_utterance()
         return out
+
+    def clear_utterance(self) -> None:
+        self._active = False
+        self._voiced_samples = 0
+        self._buf = bytearray()
+        self._pre = []
 
     def flush(self) -> list[VADEvent]:
         if self._active and self._buf:
