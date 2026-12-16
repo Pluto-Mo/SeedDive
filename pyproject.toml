@@ -5,16 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "freefall"
 version = "0.1.0"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+description = "SeedDive by Starixs, a macOS voice and screen assistant built on Freefall with Doubao Seed support"
 readme = "README.md"
-license = { text = "MIT" }
+license = "PolyForm-Noncommercial-1.0.0 AND MIT"
+license-files = ["LICENSE", "NOTICE.md", "LICENSES/Freefall-MIT.txt"]
 requires-python = ">=3.11"
 authors = [{ name = "Freefall contributors" }]
 classifiers = [
   "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
 ]
 # Exact pins on purpose: this tool injects input into your computer, so the
 # dependency set is fixed and reviewed. Bump deliberately.

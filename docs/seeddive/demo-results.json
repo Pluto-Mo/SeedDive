@@ -1,0 +1,96 @@
+{
+  "model": "doubao-seed-2-2-turbo-261215",
+  "source_revision": "55a16b30c84f832e4c9b3e62f25f71a7e5bd09b3",
+  "date": "2026-12-16",
+  "platform": "macOS",
+  "scope": "isolated native gallery fixture",
+  "input": "synthetic Mandarin WAV / PCM16 / 24 kHz, fed in 40 ms packets",
+  "mode": "background",
+  "sessions": 1,
+  "verified_turns": 4,
+  "guarded_frames": 56,
+  "steps": [
+    {
+      "step": 1,
+      "utterance": "帮我搜一下杭州的照片。",
+      "recognized": "帮我搜一下杭州的照片",
+      "verified": "从 5 张照片中搜出 3 张杭州照片",
+      "task_state": "done",
+      "capture_sha256": "ddba24052597eb42de5917f7d213dc2858265cff0b1071e3cc378785f58da3e0",
+      "responses": [
+        {
+          "action": "el_press",
+          "target": "search-field",
+          "executor": "ax-focus"
+        },
+        {
+          "action": "type",
+          "target": "search-field",
+          "executor": "ax-insert"
+        },
+        {
+          "action": "el_press",
+          "target": "search-button",
+          "executor": "ax-press"
+        }
+      ],
+      "speech_seconds": 2.48,
+      "silence_to_transcript_seconds": 2.08,
+      "silence_to_done_seconds": 6.51
+    },
+    {
+      "step": 2,
+      "utterance": "请打开第二张照片。",
+      "recognized": "请打开第二张照片",
+      "verified": "打开第 2 张《西湖日落》",
+      "task_state": "done",
+      "capture_sha256": "449fdcc553742705904cf0c3aefbd718ea8009c800be06f792c61596ca65ffae",
+      "responses": [
+        {
+          "action": "el_press",
+          "target": "result-2",
+          "executor": "ax-press"
+        }
+      ],
+      "speech_seconds": 2.07,
+      "silence_to_transcript_seconds": 1.94,
+      "silence_to_done_seconds": 6.01
+    },
+    {
+      "step": 3,
+      "utterance": "把这张加入收藏。",
+      "recognized": "把这张加入收藏",
+      "verified": "同一张照片的按钮从「加入收藏」变成「已收藏」",
+      "task_state": "done",
+      "capture_sha256": "a7aefd559128c28ab7834103ec182458ff81c1d3b74b2537ee53b5bc4314794a",
+      "responses": [
+        {
+          "action": "el_press",
+          "target": "favorite-button",
+          "executor": "ax-press"
+        }
+      ],
+      "speech_seconds": 1.99,
+      "silence_to_transcript_seconds": 2.02,
+      "silence_to_done_seconds": 8.9
+    },
+    {
+      "step": 4,
+      "utterance": "打开我的收藏，我想看一下。",
+      "recognized": "打开我的收藏，我想看一下。",
+      "verified": "打开「我的收藏」，只有 1 张《西湖日落》",
+      "task_state": "done",
+      "capture_sha256": "ee376fe02167e83adb67f6543611864b0424268246ef3a84ce3a588716cf38f7",
+      "responses": [
+        {
+          "action": "el_press",
+          "target": "favorites-button",
+          "executor": "ax-press"
+        }
+      ],
+      "speech_seconds": 3.03,
+      "silence_to_transcript_seconds": 2.6,
+      "silence_to_done_seconds": 6.88
+    }
+  ]
+}

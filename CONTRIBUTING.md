@@ -1,4 +1,6 @@
-# Contributing
+# Contributing to SeedDive
+
+Please review the [license and attribution notice](NOTICE.md) before submitting a change. New contributions must be yours to share under the applicable project terms. Preserve existing third-party notices. For questions about this edition, open an [issue in starixs/SeedDive](https://github.com/starixs/SeedDive/issues). Follow [SECURITY.md](SECURITY.md) for sensitive reports.
 
 Thanks for helping. A few rules keep this project safe to run on people's machines.
 

@@ -1,6 +1,6 @@
 # 在 Mac 上使用豆包版 Freefall
 
-本分支给 [Freefall](https://github.com/walidboulanouar/freefall) 增加火山方舟豆包适配、中文浮窗和按句连续语音。它沿用原项目的 MIT 许可证。下文描述本仓库的 macOS 版本。上游是否已收录某项改动，请以相应的 PR 和主线源代码为准。
+本分支给 [Freefall](https://github.com/walidboulanouar/freefall) 增加火山方舟豆包适配、中文浮窗和按句连续语音。Starixs 原创部分采用[非商业许可](LICENSE)，上游代码保留 [MIT 声明](LICENSES/Freefall-MIT.txt)。详见[许可范围](NOTICE.md)。下文描述本仓库的 macOS 版本。上游是否已收录某项改动，请以相应的 PR 和主线源代码为准。
 
 ## 首次运行
 

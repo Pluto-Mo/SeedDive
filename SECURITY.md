@@ -1,24 +1,17 @@
-# Security
+# SeedDive 安全与隐私
 
-Freefall can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+如发现可能影响隐私或输入安全的问题，请使用 [Starixs 私密漏洞报告](https://github.com/starixs/SeedDive/security/advisories/new)。不要在公开 Issue 中粘贴真实密钥、登录信息、客户文档、语音或桌面截图。复现时可使用随附的 FixtureApp 和虚构内容。
 
-## Reporting a vulnerability
+## 第一次使用
 
-Please report privately to the maintainers (open a private security advisory on the repository once it is public). Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+在共享页明确选择「仅一个应用」，先用 FixtureApp 试运行。确认当前模型、接收方和应用名，保留风险操作确认。使用指导或预演熟悉流程。需要实际操作时再切换模式。前台模式会使用真实键鼠，请核对焦点和目标。连按两次 Esc 或点浮窗「停止」可中止后续动作。已经完成的动作无法自动撤销。
 
-## What the project guarantees
+## 数据经过哪里
 
-- **Disclosure first.** The app streams the whole screen to the model you pick by default and says so on one screen, accepted once, before any frame is sent; the menu bar shows what is sent and to whom while it runs. Private mode sends one app only. The command line injects nothing unless you pass `--live` and confirm at the prompt.
-- **Kill switch.** Esc twice within 1 s stops the run and releases held keys. Real mouse or keyboard input pauses the agent. `--live` refuses to start if the listen-only input tap cannot be installed.
-- **Confirmation for irreversible actions.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first (the user can turn confirmations off). See the Safety section of the README.
-- **Passwords stay out.** Password and secure text field values are never read or sent.
-- **No remote telemetry.** Timing logs are local JSONL files under `runs/`. Nothing is sent anywhere except the model and decision providers you configure.
-- **No keys on disk.** Keys are read from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
-- **Pinned dependencies.** Exact versions in `pyproject.toml`.
+- 按本仓库的豆包配置启动，模型请求会把任务所需的画面、可见控件、指令和必要上下文发送给火山方舟。语音会发送音频。画面中的敏感内容可能随请求传出。指导和预演同样可能调用模型。
+- 按住 Control 与空格后松开会发送一段语音。连续对话会持续从麦克风采集，在本机按停顿分段。环境声也可能进入音频片段。不用时请关麦。不需要录入他人对话时请选文字。
+- App 使用 macOS 钥匙串保存模型密钥。CLI 可从环境变量读取。请勿把密钥写进仓库。泄露后请到供应商控制台撤销并重建。
+- 历史可能含指令、输入和执行步骤。检查本机的 Freefall 应用支持目录、日志和 CLI 运行记录后再分享诊断材料。请勿公开这些目录或本机签名材料。
+- 程序和模型都可能出错。请先在测试应用中验证。涉及支付、凭据、删除或对外发送的操作，请保留人工核对。
 
-## What you should know
-
-- Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
-- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
-- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
-- Grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from.
+原项目及其余模型有各自的实现和隐私边界。本页说明 Starixs 发布版使用豆包时的行为。更多设置请看 [使用说明](DOUBAO.zh-CN.md)。
