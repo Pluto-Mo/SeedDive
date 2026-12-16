@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "freefall"
-version = "0.5.3"
+version = "0.5.4"
 description = "SeedDive by Starixs brings Mandarin voice control and computer use to macOS with Doubao Seed 2.2 Turbo and Freefall"
 maintainers = [{ name = "Starixs" }]
 keywords = [

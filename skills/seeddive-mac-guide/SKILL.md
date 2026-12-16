@@ -16,7 +16,7 @@ For an explanation, describe the relevant feature and point to its source. Avoid
 - [分句、打断和数据去向](https://starixs.github.io/SeedDive/how-it-works/) · [How it works](https://starixs.github.io/SeedDive/en/how-it-works/)
 - [Current release](https://github.com/starixs/SeedDive/releases/latest) · [License boundaries](https://github.com/starixs/SeedDive/blob/main/NOTICE.md)
 
-For 0.5.3, check macOS 14+, Swift 6+, Python 3.11+ or uv, and OpenSSL for stable signing. The stable build creates a local signing keychain. The installed service path shares the Freefall application support directory. A one-off build uses `make app`. Follow the guide corresponding to the user's build before suggesting commands.
+For 0.5.4, check macOS 14+, Swift 6+, Python 3.11+ or uv, and OpenSSL for stable signing. The stable build creates a local signing keychain. The installed service path shares the Freefall application support directory. A one-off build uses `make app`. Follow the guide corresponding to the user's build before suggesting commands.
 
 ## Diagnose the smallest failing step
 
@@ -25,6 +25,8 @@ For 0.5.3, check macOS 14+, Swift 6+, Python 3.11+ or uv, and OpenSSL for stable
 3. **Screen.** With Screen Recording permission and the fixture visible, use a text-only Guide request such as “请指出搜索按钮，不要点击”. Verify the target is indicated and the fixture is unchanged. A scripted dry run does not validate the online provider.
 4. **Actions.** Guide indicates and Dry run previews. For an authorized Background trial, use “在搜索框输入苹果，再点击 Search” and check for `Results for 苹果`. Accessibility is required. Drive uses the physical keyboard and pointer and needs separate consent and working Input Monitoring. Do not switch to Drive to work around a failed test.
 5. **Voice.** Check Microphone permission only for a requested voice test. Wait for “正在听” before speaking. The Mac segments utterances locally and can send audio, screen context and control text to Ark. For an immediate stop, the panel's Stop control ends the task and listening. The standalone phrase “请停一下” cancels the turn and can leave listening active.
+
+If a second command seems lost, distinguish the listening state from the state of the screen. After canceling an unfinished sentence, leave about 700 ms of quiet and speak the complete replacement. On a quiet external display, version 0.5.4 requests a fresh picture through the selected app filter. Restore a minimized window and check the previous result before trying again. Keep the original sharing scope.
 
 When reporting a result, identify the mode, observed window change and what was untested. Never infer successful execution from a spoken acknowledgment alone.
 
