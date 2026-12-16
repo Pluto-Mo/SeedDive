@@ -574,3 +574,95 @@ def test_another_stop_during_room_tone_does_not_move_the_boundary(monkeypatch, o
         finally:
             await s.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("first_ms", [400, 410])
+def test_normal_pause_finishes_without_another_packet(monkeypatch, first_ms):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            first = span(first_ms, 8192)
+            pause = span(700)
+            await microphone(s, first + pause[:-2])
+            assert a.turn is None
+            await microphone(s, pause[-2:])
+            assert a.turn is not None
+            await a.turn
+            assert a.backend.transcribe.await_args.args[0] == first + pause
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("silence", [16_799, 16_800, 16_801])
+@pytest.mark.parametrize("edge", ["soft-tail", "zero-crossing", "soft-start"])
+def test_sample_at_the_pause_boundary(monkeypatch, interrupted, silence, edge):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            # 20.5 ms ends 12 samples past the 200 Hz zero crossing.
+            tail = struct.pack("<h", 240 if edge == "soft-tail" else 4096) * 492
+            if edge == "zero-crossing":
+                tail = tone(21, 400)[:492 * 2]
+            first = span(240, 8192)
+            fresh = span(240, 240 if edge == "soft-start" else 9216)
+            pause = span(700)
+            await microphone(s, first)
+            if interrupted:
+                await s.stop()
+                frame(s)
+            # The new phrase starts before the first transcription can run.
+            data = tail + bytes(2 * silence) + fresh + pause
+            await microphone(s, data)
+            if a.turn is not None:
+                await a.turn
+            if interrupted and silence < 16_800:
+                a.backend.transcribe.assert_not_awaited()
+            else:
+                a.backend.transcribe.assert_awaited_once()
+                expected = first + data if silence < 16_800 else bytes(2 * (silence - 16_800)) + fresh + pause
+                assert a.backend.transcribe.await_args.args[0] == expected
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+def test_isolated_quiet_peaks_do_not_delay_the_next_phrase(monkeypatch):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            await microphone(s, span(20, 8192))
+            await s.stop()
+            frame(s)
+            room = (bytes(46) + struct.pack("<h", 240)) * 700
+            fresh = span(240, 4096) + span(700)
+            await microphone(s, room + fresh)
+            assert a.turn is not None
+            await a.turn
+            assert a.backend.transcribe.await_args.args[0] == fresh
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind", ["white", "fan", "hum"])
+def test_normal_pause_in_room_noise_separates_both_phrases(monkeypatch, kind):
+    async def run():
+        s, a = await opened(monkeypatch)
+        a.backend.transcribe = AsyncMock(return_value="取消")
+        try:
+            first = span(240, 8192) + tone(21)[:492 * 2]
+            gap = room_tone(kind, 700)
+            fresh = span(240, 4096) + span(700)
+            await microphone(s, first + gap + fresh)
+            assert a.turn is not None
+            await a.turn
+            a.backend.transcribe.assert_awaited_once()
+            assert a.backend.transcribe.await_args.args[0] == fresh
+        finally:
+            await s.close()
+    asyncio.run(run())

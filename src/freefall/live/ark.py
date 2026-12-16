@@ -73,16 +73,21 @@ class ArkConversation:
         while self.partial:
             # The default 700 ms pause ends halfway through a 40 ms block.
             # Check the last 20 ms separately so new speech cannot erase it.
-            size = min(n, self.pause_due * 2) if self.discard else n
+            size = min(n, self.pause_due * 2 or n)
             if len(self.partial) < size:
                 break
             block = bytes(self.partial[:size])
+            # A possible last-sample onset needs at most 10 ms of context.
+            following = bytes(self.partial[size:size + 2 * (self.rate // 100)]) if size == 2 * self.pause_due else None
+            due = self.vad.pause_remaining(block, self.pause_due, discarding=self.discard, following=following)
+            if due is None:
+                break
+            self.pause_due = due
             del self.partial[:size]
-            self.pause_due = self.vad.pause_remaining(block, self.pause_due, discarding=self.discard)
             if self.discard:
                 self.discard = self.pause_due > 0
                 continue
-            for event in self.vad.feed(block, partials=False):
+            for event in self.vad.feed(block, partials=False, pause_complete=not self.pause_due):
                 if event.kind == "start":
                     self._begin()
                 if event.kind != "end":
