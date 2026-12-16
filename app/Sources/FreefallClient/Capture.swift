@@ -70,6 +70,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var stream: SCStream?
     let queue = DispatchQueue(label: "freefall.capture")
     var gate = FrameGate()
+    var heartbeat = AppHeartbeat()
     var seq: UInt32 = 0
     var lastSent: Double = -1
     let ci = CIContext(options: [.cacheIntermediates: false])
@@ -178,6 +179,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         stream = s
         lastRegionCheck = clock.now()
         if stopped { stop() }  // stop() raced the asynchronous start
+        if !stopped, options.guardsFrames, options.heartbeat.isFinite, options.heartbeat > 0 {
+            scheduleHeartbeat(filter, after: options.heartbeat + 0.5)
+        }
     }
 
     static let stoppedError = NSError(domain: "Freefall", code: 3, userInfo: [NSLocalizedDescriptionKey: "capture stopped"])
@@ -326,22 +330,33 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var bound: ProcessIdentity?
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
+        stop()
         onError?("capture stopped: \(error.localizedDescription)")
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, sb.isValid, let pb = sb.imageBuffer else { return }
-        refreshRegionIfDue()
+        guard type == .screen, !stopped else { return }
+        processSample(sb, requestedAt: nil)
+    }
+
+    func processSample(_ sb: CMSampleBuffer, requestedAt: UInt64?) {
+        guard sb.isValid, !stopped else { return }
         let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
+        let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:))
+        let displayTime = (info?[.displayTime] as? NSNumber)?.uint64Value
+        if requestedAt == nil { heartbeat.observe(status) }
+        guard heartbeat.accepts(status, time: displayTime, requested: requestedAt != nil) else { return }
+        guard let pb = sb.imageBuffer else { return }
+        refreshRegionIfDue()
         // This frame's own geometry: masking and mapping never use another config's.
-        guard let area = geometry(of: pb, displayTime: (info?[.displayTime] as? NSNumber)?.uint64Value) else { return }
-        // Only complete frames carry new pixels; idle/blank/suspended do not.
-        if let raw = info?[.status] as? Int, let status = SCFrameStatus(rawValue: raw), status != .complete {
-            if status != .idle { return }
-            heartbeatIfDue(pb, area: area)
-            return
+        guard let area = geometry(of: pb, displayTime: displayTime) else { return }
+        // An idle buffer may be the first deliverable picture after a hold.
+        // Compare it to the last picture that was actually sent.
+        if status == .idle {
+            guard clock.now() - lastSent >= options.heartbeat else { return }
+        } else {
+            framesSeen += 1
         }
-        framesSeen += 1
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         let grid = CVPixelBufferGetBaseAddress(pb).map {
@@ -349,16 +364,20 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
-        let changed = gate.feed(grid, width: w, height: h)
+        // A held capture is not a baseline for the next one-shot observation.
+        var next = gate
+        let changed = next.feed(grid, width: w, height: h)
         if changed != nil || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
+            let previous = seq
             emit(pb, width: w, height: h, changed: changed ?? [], area: area)
+            if seq != previous {
+                gate = next
+                // A single-frame capture may omit displayTime. Its request
+                // start is only an ordering bound, never a wire timestamp.
+                heartbeat.sent(time: displayTime ?? requestedAt)
+            }
         }
-    }
-
-    func heartbeatIfDue(_ pb: CVPixelBuffer, area: DisplayGeometry) {
-        guard clock.now() - lastSent >= options.heartbeat else { return }
-        emit(pb, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), changed: [], area: area)
     }
 
     func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry) {
