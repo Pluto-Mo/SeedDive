@@ -800,6 +800,17 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s, self.usesArk, self.live, activity.who == "user" else { return }
             self.barDetail = activity.active ? ArkSpeechCaption.listening : ArkSpeechCaption.recognizing
         }
+        s.events.willMoveCapture = { [weak self, weak s] in
+            guard let self, let s, self.session === s else { return }
+            // Retire the microphone round before its tail is flushed. Never
+            // replay a queued command against a new screen or restart Live.
+            self.silenceInput()
+            self.arkFrameReady = false
+            self.failPending("共享窗口已切换显示器，请重新发出指令。")
+            if self.usesArk {
+                self.arkCaptureIssue = "共享窗口已切换显示器。正在获取新画面，请稍候。"
+            }
+        }
         s.events.frame = { [weak self, weak s] _ in
             guard let self, let s, self.session === s, self.usesArk, !self.arkFrameReady else { return }
             if self.arkCaptureIssue != nil {
