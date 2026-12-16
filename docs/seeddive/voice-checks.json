@@ -267,5 +267,143 @@
     },
     "failures": 0,
     "scope": "Local test harness with mock transcription. The four sweeps and extra boundary runs are separate from the repository test count. They test packet and pause behavior, not model understanding."
+  },
+  "application_follow_up": {
+    "version": "0.5.4",
+    "build": 14,
+    "release_source": "61371984ade33786f61dd312da46b648a1d7d59d",
+    "date_local": "2026-12-17",
+    "scope": "Local signed test build on the same Mac, model service started by Freefall. Real Doubao model, synthetic Mandarin via the native test client, isolated fixture. Input microphone off. Action readbacks checked independently. This is not a test of a distributed binary.",
+    "voice_trials": 5,
+    "successful_voice_trials": 4,
+    "successful_commands": 5,
+    "observations": {
+      "guide": {
+        "turns": [
+          {
+            "elapsed_s": 11.05,
+            "transcription_after_local_pause_s": 2.73,
+            "final_transcripts": 1
+          }
+        ],
+        "action_path": [
+          {
+            "operation": "say",
+            "target": null,
+            "via": "noop"
+          },
+          {
+            "operation": "el_point",
+            "target": "search-button",
+            "via": "overlay"
+          }
+        ],
+        "send_state_unchanged": true
+      },
+      "dry-run": {
+        "turns": [
+          {
+            "elapsed_s": 11.02,
+            "transcription_after_local_pause_s": 2.23,
+            "final_transcripts": 1
+          }
+        ],
+        "action_path": [
+          {
+            "operation": "el_press",
+            "target": "search-field",
+            "via": "dry-run"
+          },
+          {
+            "operation": "type",
+            "target": "search-field",
+            "via": "dry-run"
+          },
+          {
+            "operation": "el_press",
+            "target": "search-button",
+            "via": "dry-run"
+          }
+        ],
+        "send_state_unchanged": true
+      },
+      "background": {
+        "turns": [
+          {
+            "elapsed_s": 13.84,
+            "transcription_after_local_pause_s": 2.83,
+            "final_transcripts": 1
+          },
+          {
+            "elapsed_s": 14.68,
+            "transcription_after_local_pause_s": 3.54,
+            "final_transcripts": 1
+          }
+        ],
+        "action_path": [
+          {
+            "operation": "click",
+            "target": "search-field",
+            "via": "ax-focus"
+          },
+          {
+            "operation": "type",
+            "target": "search-field",
+            "via": "ax-insert"
+          },
+          {
+            "operation": "click",
+            "target": "search-button",
+            "via": "ax-press"
+          },
+          {
+            "operation": "el_press",
+            "target": "result-2",
+            "via": "ax-press"
+          }
+        ],
+        "send_state_unchanged": true
+      },
+      "drive": {
+        "turns": [
+          {
+            "elapsed_s": 21.12,
+            "transcription_after_local_pause_s": 2.35,
+            "final_transcripts": 1
+          }
+        ],
+        "action_path": [
+          {
+            "operation": "el_press",
+            "target": "search-button",
+            "via": "ax-press"
+          },
+          {
+            "operation": "done",
+            "target": null,
+            "via": "noop"
+          }
+        ],
+        "send_state_unchanged": true
+      }
+    },
+    "unsuccessful_voice_trial": {
+      "mode": "drive",
+      "result": "The first run did not receive a successful command acknowledgement. Its exact cause and effect were not established. A new run used a new empty fixture."
+    },
+    "app_window_text_test": {
+      "target": "FixtureApp",
+      "mode": "drive",
+      "input": "text",
+      "operation": "click",
+      "via": "hid-events",
+      "clicks": 1,
+      "readback": "Opened 春风 result 3",
+      "elapsed_s": 8.14,
+      "send_state_unchanged": true,
+      "window_position_restored": true,
+      "switch_out_s": 1.44,
+      "switch_back_s": 1.55
+    }
   }
 }
