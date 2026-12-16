@@ -109,6 +109,39 @@ enum ArkSpeechCaption {
     }
 }
 
+/// One recording gesture. Only timing and delivery state survive a packet.
+/// The audio callback stamps the packet, then the main queue handles it.
+final class ArkMicRound {
+    let continuous: Bool
+    private var readyAt: TimeInterval?
+    private var lastPacket: TimeInterval
+    private(set) var sentAudio = false
+
+    init(continuous: Bool, now: TimeInterval) {
+        self.continuous = continuous
+        lastPacket = now
+    }
+
+    func liveStarted(at time: TimeInterval) {
+        if continuous && readyAt == nil { readyAt = time }
+    }
+
+    func stalled(at time: TimeInterval) -> Bool { time - lastPacket >= 2.5 }
+
+    func receive(_ pcm: Data, at time: TimeInterval) -> (level: Double, send: Bool)? {
+        guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else { return nil }
+        lastPacket = max(lastPacket, time)  // quiet audio still proves the tap is running
+        var samples = [Int16](repeating: 0, count: pcm.count / 2)
+        _ = samples.withUnsafeMutableBytes { pcm.copyBytes(to: $0) }  // macOS is little-endian
+        // Before live.state the brain would store the audio as push-to-talk.
+        let send = continuous ? (readyAt.map { time >= $0 } ?? false) : (sentAudio || samples.contains { $0 != 0 })
+        sentAudio = sentAudio || send
+        return (AudioLevel.level(samples), send)
+    }
+
+    static func bars(_ level: Double) -> Int { min(5, max(0, Int(ceil(level * 7)))) }
+}
+
 /// Scope pending user actions to one connection attempt. Replacing a mode
 /// or target revokes both unsubmitted text and delayed connect callbacks.
 struct AppSessionRequests {
@@ -259,7 +292,7 @@ final class AppState: ObservableObject {
         guard let message = arkPermissionNote else { return true }
         wantsLive = false
         if live { endLive(notify: true) }
-        if listening { listening = false; mic.onChunk = nil; mic.stop() }
+        if listening { silenceInput(); session?.userStop() }
         failPending(message)
         barDetail = message
         if session == nil { status = .off }
@@ -345,7 +378,11 @@ final class AppState: ObservableObject {
     }
     var forcedMode: InputMode?
     var session: ClientSession?
-    let mic = MicStreamer()
+    private var mic: MicStreamer?
+    private var micRound: ArkMicRound?
+    private var micTimer: Timer?
+    private weak var closingLive: ClientSession?
+    @Published private(set) var micBars: Int?
     var audioSeq: UInt32 = 0
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
@@ -454,9 +491,12 @@ final class AppState: ObservableObject {
     /// Break the old connection before starting a new one. A partial
     /// utterance must not be completed against the next target.
     private func silenceInput() {
-        mic.onChunk = nil
-        mic.onLevel = nil
-        mic.stop()
+        micTimer?.invalidate()
+        micTimer = nil
+        micRound = nil
+        mic?.stop()
+        mic = nil
+        micBars = nil
         listening = false
         live = false
         liveReady = false
@@ -729,7 +769,13 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
+            // A late acknowledgement belongs to the closing Live round.
+            if self.closingLive === s {
+                if !l.on { self.closingLive = nil }
+                return
+            }
             if l.on && !self.live { s.stopLive(); return }
+            if l.on { self.micRound?.liveStarted(at: ProcessInfo.processInfo.systemUptime) }
             self.liveReady = l.on
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if l.on && self.usesArk { self.liveDetail = "正在听 · 停顿后发送，开口可打断" }
@@ -923,6 +969,10 @@ final class AppState: ObservableObject {
     private func readyForVoice() -> ClientSession? {
         guard !needsTarget else { showSettings(.privacy); return nil }
         guard arkReady(voice: true) else { return nil }
+        if let closingLive, closingLive === session {
+            if usesArk { barDetail = "正在关闭上一次语音，请稍后重试。" }
+            return nil
+        }
         if let session, ArkAccess.microphoneReady(status: status, sessionStarted: session.sessionID != nil,
                                                   needsFrame: usesArk, frameReady: arkFrameReady) {
             return session
@@ -934,20 +984,45 @@ final class AppState: ObservableObject {
         return nil
     }
 
-    /// Bind microphone delivery to this exact session. stop() may flush
-    /// a tail chunk, which must never cross a switch of app or input mode.
-    private func bindMicrophone(to active: ClientSession) {
-        mic.onLevel = { [weak self, weak active] level in
-            DispatchQueue.main.async {
-                guard let self, let active, self.session === active, self.live || self.listening else { return }
-                self.overlay.model.setMicLevel(level)
+    private func startMicrophone(on active: ClientSession, continuous: Bool) throws {
+        // Reusing a streamer's callbacks lets an old tap write into a new round.
+        let source = MicStreamer()
+        let round = ArkMicRound(continuous: continuous, now: ProcessInfo.processInfo.systemUptime)
+        source.onChunk = { [weak self, weak active, weak round] data in
+            let captured = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async { [weak self, weak active, weak round] in
+                guard let self, let active, let round, self.session === active, self.micRound === round,
+                      let packet = round.receive(data, at: captured) else { return }
+                self.overlay.model.setMicLevel(packet.level)
+                let bars = ArkMicRound.bars(packet.level)
+                if self.usesArk && bars != self.micBars { self.micBars = bars }
+                if packet.send {
+                    self.audioSeq &+= 1
+                    active.sendAudio(data, seq: self.audioSeq)
+                }
             }
         }
-        mic.onChunk = { [weak self, weak active] data in
-            guard let self, let active, self.session === active, self.listening || self.live else { return }
-            self.audioSeq &+= 1
-            active.sendAudio(data, seq: self.audioSeq)
+        try source.start(voiceProcessing: continuous && usesArk)
+        mic = source
+        micRound = round
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self, weak active, weak round] timer in
+            guard let self, let active, let round, self.session === active, self.micRound === round else {
+                timer.invalidate()
+                return
+            }
+            guard round.stalled(at: ProcessInfo.processInfo.systemUptime) else { return }
+            if self.live {
+                self.endLive(notify: true)
+            } else {
+                self.silenceInput()
+                if round.sentAudio { active.userStop() }  // discard unfinished push-to-talk
+            }
+            let message = self.usesArk ? "未收到麦克风数据，已关麦。请检查输入设备后重试。" : "No microphone data. Check input and retry."
+            self.liveDetail = message
+            self.overlay.model.showError(message)
         }
+        micTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     // MARK: - Live
@@ -979,8 +1054,7 @@ final class AppState: ObservableObject {
         if listening { return }  // finish or cancel push-to-talk explicitly first
         releaseCommandFocus()
         active.stopSpeaking()
-        bindMicrophone(to: active)
-        do { try mic.start(voiceProcessing: usesArk) } catch {
+        do { try startMicrophone(on: active, continuous: true) } catch {
             if usesArk { liveDetail = "无法启动麦克风，请检查录音授权和输入设备。" }
             overlay.model.showError((error as? MicStreamer.StartError)?.message ?? "Microphone unavailable")
             return
@@ -999,7 +1073,10 @@ final class AppState: ObservableObject {
             session?.stopSpeaking()
             barDetail = "连续语音已关。按住 ⌃ 空格说一句，或输入文字。"
         }
-        if notify { session?.stopLive() }
+        if notify {
+            closingLive = session
+            session?.stopLive()
+        }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
     }
@@ -1013,9 +1090,8 @@ final class AppState: ObservableObject {
         guard let active = readyForVoice() else { return }
         if usesArk { liveDetail = nil; barDetail = "正在录音。松开快捷键，或点击停止录音并发送。" }
         active.resumeInput()
-        bindMicrophone(to: active)
         do {
-            try mic.start()
+            try startMicrophone(on: active, continuous: false)
             listening = true
             overlay.model.set(state: .listening)
         } catch {
@@ -1025,20 +1101,27 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
-        guard listening, !live else { return }
+        guard listening, !live, let mic, mic.running, let round = micRound else { return }
         guard let active = session, status == .connected, active.sessionID != nil else {
             silenceInput()
             if usesArk { barDetail = "连接已中断，录音未发送。" }
             return
         }
         releaseCommandFocus()
-        mic.stop()
-        mic.onChunk = nil
-        mic.onLevel = nil
-        listening = false
-        if usesArk { barDetail = "正在理解语音…" }
-        active.endAudio()
-        overlay.model.set(state: .thinking)
+        micTimer?.invalidate()
+        mic.stop()  // flush queues the short tail behind all complete packets
+        DispatchQueue.main.async { [weak self, weak active, weak round] in
+            guard let self, let active, let round, self.session === active, self.micRound === round else { return }
+            self.silenceInput()
+            guard round.sentAudio else {
+                if self.usesArk { self.barDetail = "没有收到声音，请按住快捷键再说一次。" }
+                self.overlay.model.set(state: .idle)
+                return
+            }
+            if self.usesArk { self.barDetail = "正在理解语音…" }
+            active.endAudio()
+            self.overlay.model.set(state: .thinking)
+        }
     }
 
     // MARK: - Task bookkeeping

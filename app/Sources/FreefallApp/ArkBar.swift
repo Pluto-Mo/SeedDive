@@ -96,6 +96,26 @@ struct ArkModes: View {
     }
 }
 
+/// The meter reflects local input only. It never replaces the response or error.
+private struct ArkMicLevel: View {
+    let bars: Int?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<5, id: \.self) { i in
+                Capsule()
+                    .fill(i < (bars ?? 0) ? P.canopyDeep : P.ink3.opacity(0.45))
+                    .frame(width: 3, height: CGFloat(4 + 3 * i))
+            }
+        }
+        .frame(width: 23, height: 16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("本机麦克风电平")
+        .accessibilityValue(bars.map { "\($0) 格，共 5 格" } ?? "等待收音")
+        .help("本机输入电平。灰色表示音量很低，彩色格越多表示声音越响。")
+    }
+}
+
 struct ArkBar: View {
     @ObservedObject var state: AppState
     var hide: () -> Void
@@ -110,8 +130,9 @@ struct ArkBar: View {
         if state.status == .off { return "未连接" }
         if state.status == .connecting { return "连接中" }
         if !state.arkFrameReady { return "等待画面" }
-        if state.listening { return "录音中" }
         if state.live && !state.liveReady { return "语音连接中" }
+        if (state.listening || state.live) && state.micBars == nil { return "等待收音" }
+        if state.listening { return "录音中" }
         if state.label == .waiting { return "等待确认" }
         if state.label == .thinking { return "理解中" }
         if state.label == .working { return "执行中" }
@@ -165,8 +186,12 @@ struct ArkBar: View {
                 }
                 .help(state.captureMode == .app ? "仅查看和操作所选应用。点击更换目标应用。" : "当前共享整个显示器。点击改为只共享一个应用。")
                 Spacer(minLength: 4)
-                Circle().fill(state.live || state.listening ? P.canopy : P.ink3).frame(width: 6, height: 6)
-                Text(status).font(T.caption).foregroundStyle(P.ink2)
+                if state.live || state.listening {
+                    ArkMicLevel(bars: state.micBars)
+                } else {
+                    Circle().fill(P.ink3).frame(width: 6, height: 6)
+                }
+                Text(status).font(T.caption).foregroundStyle(P.ink2).fixedSize()
                 if state.arkPermissionNote != nil {
                     Button("授权") { state.showDisclosure() }.foregroundStyle(P.canopyDeep)
                 } else if retry {
