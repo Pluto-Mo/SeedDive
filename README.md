@@ -10,15 +10,15 @@
 
 从听懂语音、看懂画面，到规划下一步、判断风险和核对结果，这条链路只用 **Doubao Seed 2.2 Turbo** 一个国产模型。配一把火山方舟北京地域的 API Key，就能跑下面的示例。无需 OpenAI API Key 或 ChatGPT 订阅。
 
-**[看 38.5 秒演示](docs/seeddive/demo.mp4)　·　[在 Mac 上安装](#install)　·　[逐步实测记录](docs/seeddive/DEMO.md)　·　[Freefall 贡献记录](#credits)**
+**[看 38.5 秒演示](https://starixs.github.io/SeedDive/)　·　[在 Mac 上安装](#install)　·　[逐步实测记录](docs/seeddive/DEMO.md)　·　[Freefall 贡献记录](#credits)**
 
 > **源码公开，禁止未经授权的商业使用。** Starixs 有权许可的新增部分采用 [PolyForm Noncommercial 1.0.0](LICENSE)。上游和既有 MIT 授权继续有效。[查看许可范围](NOTICE.md)
 
 ## 连说四句话，收藏一张西湖日落
 
-[![四句中文演示，搜索杭州、打开第二张、收藏照片、打开收藏夹复核。点击观看有声视频。](docs/seeddive/preview.gif)](docs/seeddive/demo.mp4)
+[![四句中文演示，搜索杭州、打开第二张、收藏照片、打开收藏夹复核。点击观看有声视频。](docs/seeddive/preview.gif)](https://starixs.github.io/SeedDive/)
 
-**[播放或下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
+**[在线观看 · 可按语音指令跳转](https://starixs.github.io/SeedDive/)**　·　**[下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[仓库内视频](docs/seeddive/demo.mp4)　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
 
 | 我说的话 | 这一次，Mac 上发生了什么 |
 | --- | --- |
@@ -97,6 +97,10 @@ SeedDive 由 [Starixs](https://github.com/starixs) 独立发布。项目基于 [
 | [8189603](https://github.com/walidboulanouar/freefall/commit/818960335a6a40b18035f57f6173a510d3bdac7c) | 修复多声道麦克风转成单声道后可能静音的问题，见 [#713](https://github.com/walidboulanouar/freefall/pull/713)。 |
 
 豆包适配已单独向上游提交 [#396](https://github.com/walidboulanouar/freefall/pull/396)。本仓库包含完整中文浮窗和按句连续对话，功能范围与上游 PR 有区别。感谢 Freefall 作者和所有贡献者。SeedDive 是社区独立项目，与字节跳动、火山引擎及 OpenAI 无官方隶属或背书关系。
+
+## 这一版验证了什么
+
+首发版面向 **macOS**。在独立检出的代码上，Python 测试 745 项通过、13 项按条件跳过。Swift 运行记录共 238 项，其中 3 项需要另外启用。GitHub 的 [macOS 安装与测试](https://github.com/starixs/SeedDive/actions/runs/49707314919) 通过。[跨平台测试](https://github.com/starixs/SeedDive/actions/runs/49707314909) 中 Windows Python 子任务有 56 项失败。Windows 和 Linux 的实验客户端不在这次 Mac 演示的验证范围内。
 
 ## 一起试试
 
