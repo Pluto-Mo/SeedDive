@@ -1,0 +1,271 @@
+{
+  "project": "SeedDive",
+  "maintainer": "Starixs",
+  "repository": "https://github.com/starixs/SeedDive",
+  "tested_date_local": "2026-12-17",
+  "os": "macOS 26.7.3",
+  "model": "doubao-seed-2-2-turbo-261215",
+  "scope": "Isolated native FixtureApp test window on one Mac. Mandarin commands used synthetic PCM16 at 24 kHz. No microphone. Task readbacks checked through macOS Accessibility.",
+  "method": "The harness cancels an utterance 20 ms in, injects 135 ms of remaining speech and 700 ms of low room tone, then sends one intact command. The Background follow-up uses the same Live session. This is task cancellation with Live left open. Clicking Stop in the app also turns off the mic.",
+  "staged_trials": {
+    "speech_service_commit": "41487d5c3596e72af3b7d8ccec096129c10bc838",
+    "fixture_guide_preview_background": "local client build 13",
+    "fixture_drive": "client source in d7cc284315e4945dac141c986d7184d371604466",
+    "scope": "Different development builds. Elapsed times include speech, interruption and network waits. These observations do not estimate a success rate or model latency.",
+    "successful_examples": {
+      "guide": {
+        "from_cancel_to_check_includes_audio_and_waits": true,
+        "steps": [
+          {
+            "action": "say",
+            "target": null,
+            "via": "noop"
+          },
+          {
+            "action": "el_point",
+            "target": "search-button",
+            "via": "overlay"
+          }
+        ],
+        "turns": [
+          {
+            "duration_seconds": 11.64,
+            "recognition_after_local_end_seconds": 3.36,
+            "transcripts": 1
+          }
+        ],
+        "send_state_unchanged": true,
+        "microphone": false
+      },
+      "dry-run": {
+        "from_cancel_to_check_includes_audio_and_waits": true,
+        "steps": [
+          {
+            "action": "click",
+            "target": "search-field",
+            "via": "dry-run"
+          },
+          {
+            "action": "type",
+            "target": "search-field",
+            "via": "dry-run"
+          },
+          {
+            "action": "click",
+            "target": "search-button",
+            "via": "dry-run"
+          }
+        ],
+        "turns": [
+          {
+            "duration_seconds": 13.16,
+            "recognition_after_local_end_seconds": 2.45,
+            "transcripts": 1
+          }
+        ],
+        "send_state_unchanged": true,
+        "microphone": false
+      },
+      "background": {
+        "from_cancel_to_check_includes_audio_and_waits": true,
+        "steps": [
+          {
+            "action": "click",
+            "target": "search-field",
+            "via": "ax-focus"
+          },
+          {
+            "action": "type",
+            "target": "search-field",
+            "via": "ax-insert"
+          },
+          {
+            "action": "click",
+            "target": "search-button",
+            "via": "ax-press"
+          },
+          {
+            "action": "el_press",
+            "target": "result-2",
+            "via": "ax-press"
+          }
+        ],
+        "turns": [
+          {
+            "duration_seconds": 20.68,
+            "recognition_after_local_end_seconds": 3.15,
+            "transcripts": 1
+          },
+          {
+            "duration_seconds": 17.58,
+            "recognition_after_local_end_seconds": 2.63,
+            "transcripts": 1
+          }
+        ],
+        "send_state_unchanged": true,
+        "microphone": false
+      },
+      "drive": {
+        "from_cancel_to_check_includes_audio_and_waits": true,
+        "steps": [
+          {
+            "action": "el_press",
+            "target": "search-button",
+            "via": "ax-press"
+          }
+        ],
+        "turns": [
+          {
+            "duration_seconds": 21.36,
+            "recognition_after_local_end_seconds": 2.84,
+            "transcripts": 1
+          }
+        ],
+        "send_state_unchanged": true,
+        "microphone": false
+      }
+    },
+    "observed_results": {
+      "guide": "Search button indicated, no action",
+      "dry-run": "Simulated input and search, window unchanged",
+      "background": "Results for 苹果, then Opened 苹果 result 2",
+      "drive": "One Accessibility press on Search with an empty field returned Type something first"
+    },
+    "other_trials": [
+      {
+        "mode": "background",
+        "result": "Harness stopped after typing on a changed controls table. A fresh run completed."
+      },
+      {
+        "mode": "drive",
+        "result": "Missing fresh frame before the capture fix. No click issued."
+      }
+    ]
+  },
+  "stationary_display": {
+    "scope": "Visible fixture on an external 1x display. One preflight run per client. No model or microphone. The columns are elapsed seconds, frame sequence, and observed frame age in seconds.",
+    "original": [
+      [
+        1.0,
+        2,
+        0.6
+      ],
+      [
+        2.0,
+        2,
+        1.6
+      ],
+      [
+        3.1,
+        2,
+        2.7
+      ],
+      [
+        4.1,
+        2,
+        3.7
+      ],
+      [
+        5.1,
+        2,
+        4.7
+      ],
+      [
+        6.1,
+        2,
+        5.7
+      ],
+      [
+        7.2,
+        2,
+        6.8
+      ],
+      [
+        8.2,
+        2,
+        7.8
+      ],
+      [
+        9.2,
+        2,
+        8.8
+      ],
+      [
+        10.2,
+        2,
+        9.8
+      ]
+    ],
+    "with_refresh": [
+      [
+        1.0,
+        2,
+        0.4
+      ],
+      [
+        2.0,
+        2,
+        1.4
+      ],
+      [
+        3.0,
+        3,
+        0.4
+      ],
+      [
+        4.0,
+        3,
+        1.4
+      ],
+      [
+        5.1,
+        4,
+        0.8
+      ],
+      [
+        6.1,
+        5,
+        0.2
+      ],
+      [
+        7.1,
+        5,
+        1.2
+      ],
+      [
+        8.1,
+        6,
+        0.1
+      ],
+      [
+        9.1,
+        6,
+        1.2
+      ],
+      [
+        10.1,
+        7,
+        0.6
+      ]
+    ]
+  },
+  "offline_release_checks": {
+    "version": "0.5.4",
+    "source_commit": "61371984ade33786f61dd312da46b648a1d7d59d",
+    "suite": "https://github.com/starixs/SeedDive/blob/61371984ade33786f61dd312da46b648a1d7d59d/tests/test_ark_interrupt.py",
+    "voice_cases_passed": 90,
+    "synthetic_pcm_scenarios": {
+      "sweep-mixed": 10080,
+      "sweep-noise": 1200,
+      "negative-noise": 1020,
+      "replay-words": 1152
+    },
+    "additional_boundaries": {
+      "boundaries": 269,
+      "normal-noise": 144,
+      "strong-tail": 84
+    },
+    "failures": 0,
+    "scope": "Local test harness with mock transcription. The four sweeps and extra boundary runs are separate from the repository test count. They test packet and pause behavior, not model understanding."
+  }
+}

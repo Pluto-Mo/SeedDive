@@ -40,6 +40,8 @@ Hold **Control + Space** to talk and release to submit. For successive spoken co
 
 A new utterance can interrupt pending work. The standalone Mandarin phrase “请停一下” asks it to stop the current task. To stop listening as well, use the floating **Stop** button. Double Esc depends on active input monitoring. Actions already completed cannot be undone automatically.
 
+[Compare the four Mandarin voice tests](https://starixs.github.io/SeedDive/en/voice-tests/) and the [recorded results](docs/seeddive/voice-checks.json). Guide marked the Search button without changing the fixture. Drive pressed it once. The tests also show how an interrupted phrase and a quiet external display can affect the next command.
+
 ## What the four-turn demo shows
 
 [Watch the captioned 38.5-second demo](https://starixs.github.io/SeedDive/demo/) · [Step images and timing](docs/seeddive/DEMO.md) · [Machine-readable results](docs/seeddive/demo-results.json)

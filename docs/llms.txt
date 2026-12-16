@@ -8,7 +8,7 @@
 - [SeedDive project website](https://starixs.github.io/SeedDive/): Chinese overview of the macOS desktop agent.
 - [English overview](https://starixs.github.io/SeedDive/en/): capabilities, limitations and first use.
 - [Source repository](https://github.com/starixs/SeedDive): Starixs distribution based on Freefall. The installed app still displays Freefall.
-- [Release 0.5.3](https://github.com/starixs/SeedDive/releases/tag/v0.5.3-nc.1): source build for macOS 14 or later.
+- [Release 0.5.4](https://github.com/starixs/SeedDive/releases/tag/v0.5.4-nc.1): source build for macOS 14 or later.
 - [License scope](https://github.com/starixs/SeedDive/blob/main/NOTICE.md): Starixs additions are subject to PolyForm Noncommercial 1.0.0 where licensable. Existing MIT grants, including Freefall, remain in force.
 - [Upstream project](https://github.com/walidboulanouar/freefall): distinct project. The SeedDive maintainer submitted [the Doubao integration](https://github.com/walidboulanouar/freefall/pull/396).
 
@@ -22,6 +22,9 @@
 
 ## Evidence
 
+- [豆包中文语音控制 Mac 的四模式实测](https://starixs.github.io/SeedDive/voice-tests/). 指导、预演、后台和前台的窗口验证，包含未完成的两次试验、语音打断及外接屏恢复。
+- [Mandarin voice control on a Mac](https://starixs.github.io/SeedDive/en/voice-tests/). Development tests, observed actions and scope. The interface uses utterance-based processing with a default 700 ms pause.
+- [Voice and display test data](https://starixs.github.io/SeedDive/voice-tests/observations.json). Separate real-model fixture trials from 0.5.4 offline audio checks. Recorded durations include the command and network waits.
 - [四句中文旅拍相册实测](https://starixs.github.io/SeedDive/demo/): one observed session with synthetic Mandarin controlling a native test gallery. Search Hangzhou, open result two, favorite the photo and inspect Favorites. The video shortens the waits.
 - [JSON test record](https://starixs.github.io/SeedDive/demo/results.json): exact utterances, observed state, actions and timing for that session.
 - [GIFs](https://starixs.github.io/SeedDive/gif/): fictional contact UI and animated reconstruction of the four-step gallery run. Their durations are illustrative.
