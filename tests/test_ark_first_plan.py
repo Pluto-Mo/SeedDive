@@ -642,3 +642,71 @@ def test_failed_input_displays_only_the_safe_reason(monkeypatch, cfg, error, hin
         finally:
             await s.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("spoken", [
+    "停", "停一下。", "停下来！", "停下來。", "停一停", "先停一下",
+    "请停一下。", "請停一下！", "请停止", "請停止", "别动", "別動",
+    "停止", "取消", "STOP!", "cancel.", "豆包，请停一下。", "Freefall, 停止！",
+])
+@pytest.mark.parametrize("continuous", [False, True], ids=["push-to-talk", "live"])
+def test_ark_spoken_stop_never_reaches_the_planner(cfg, monkeypatch, spoken, continuous):
+    async def run():
+        s = opened(cfg)
+        # The first voice packet must cancel the previous user turn. The
+        # completed stop phrase must not become a second planning request.
+        s.job = s.user_job = asyncio.create_task(asyncio.sleep(10))
+        prior = s.job
+        s.start = AsyncMock(side_effect=AssertionError("stop should bypass planning"))
+        try:
+            if continuous:
+                await s.live_start()
+                live = s.live
+                live.backend.transcribe = AsyncMock(return_value=spoken)
+                speak(live)
+                s.ring.push(picture(s.clock.now()))  # fresh frame after interrupting the old task
+                await live.turn
+                live.backend.transcribe.assert_awaited_once()
+                assert s.live is live
+            else:
+                stt = AsyncMock()
+                stt.transcribe.return_value = spoken
+                monkeypatch.setattr("freefall.server.session.make_stt", lambda *_: stt)
+                await s.receive(HEADER.pack(2, 0, 1) + VOICE)
+                await s.receive(event("input.audio.end"))
+                await s.transcription
+            assert prior.cancelled()
+            s.start.assert_not_called()
+            assert any(c.args == ("say",) and c.kwargs.get("text") == "已停止本轮。"
+                       for c in s.emit.await_args_list)
+            assert not s.request.called
+        finally:
+            await s.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", [
+    "停止播放", "别停止", "请不要停止。", "先停一下音乐", "请点击停止按钮",
+    "取消订阅", "输入「停一下」", "stop the timer", "cancel my appointment",
+    "豆包，先停一下，然后帮我打开收藏夹", "", "   ",
+])
+def test_ark_longer_requests_are_not_stop_commands(text):
+    from freefall.live.ark import is_stop_phrase
+    assert not is_stop_phrase(text)
+
+
+def test_empty_ark_push_to_talk_finishes_with_a_retry_message(cfg, monkeypatch):
+    async def run():
+        s = opened(cfg)
+        s.start = AsyncMock()
+        stt = AsyncMock()
+        stt.transcribe.return_value = ""
+        monkeypatch.setattr("freefall.server.session.make_stt", lambda *_: stt)
+        try:
+            await s.listen(VOICE)
+            s.start.assert_not_called()
+            assert any(c.args == ("error",) and c.kwargs.get("code") == "audio_empty"
+                       and "重说" in c.kwargs.get("message", "") for c in s.emit.await_args_list)
+        finally:
+            await s.close()
+    asyncio.run(run())

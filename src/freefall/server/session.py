@@ -305,7 +305,18 @@ class Session:
             if ark and (epoch != self.ark_epoch or mode != self.mode or self.stopping
                         or asyncio.current_task().cancelling()):
                 return
-            if text.strip() and not self.guard_tripped():
+            if self.guard_tripped():
+                return
+            if ark:
+                from ..live.ark import is_stop_phrase
+
+                if not text.strip():
+                    await self.emit("error", code="audio_empty", message="没有听清语音，请按住快捷键重说。")
+                    return
+                if is_stop_phrase(text):
+                    await self.emit("say", text="已停止本轮。")
+                    return
+            if text.strip():
                 await self.start(text, from_app=True)
         except Exception as exc:
             if ark:

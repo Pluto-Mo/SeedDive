@@ -13,6 +13,20 @@ from ..providers.ark import ArkProvider, FirstPlan
 from ..providers.base import Message, ProviderError
 
 
+# Both recording modes interrupt on onset. A standalone stop phrase must
+# finish that gesture without becoming the next job. Match complete phrases
+# only, so a request about playback, a subscription or a button keeps its object.
+_STOP = frozenset({
+    "stop", "cancel", "停止", "取消", "停", "停下", "停一下", "先停一下", "停一停",
+    "停下来", "停下來", "别动", "別動", "请停止", "請停止", "请停一下", "請停一下",
+})
+
+
+def is_stop_phrase(text: str) -> bool:
+    phrase = re.sub(r"^(?:freefall|豆包)[\s,，:：]+", "", text.strip().casefold())
+    return phrase.rstrip(" 。！!，,.") in _STOP
+
+
 class ArkConversation:
     rate = 24_000
     max_seconds = 30
@@ -174,7 +188,7 @@ class ArkConversation:
             await s.emit("live.transcript", role="user", text=text[:400], final=True)
             if not current():
                 return
-            if text.strip(" 。！!，,").lower() in {"停止", "取消", "停下", "stop", "cancel"}:
+            if is_stop_phrase(text):
                 await s.emit("say", text="已停止本轮。")
                 return
             # Use the ordinary planner and its safety gate. No utterance,
