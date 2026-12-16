@@ -5,7 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "freefall"
 version = "0.5.3"
-description = "SeedDive by Starixs, a macOS voice and screen assistant built on Freefall with Doubao Seed support"
+description = "SeedDive by Starixs brings Mandarin voice control and computer use to macOS with Doubao Seed 2.2 Turbo and Freefall"
+maintainers = [{ name = "Starixs" }]
+keywords = [
+  "SeedDive", "Doubao Seed", "Volcengine Ark", "macOS", "Mandarin voice agent",
+  "computer use", "desktop automation", "豆包", "中文语音控制",
+]
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0 AND MIT"
 license-files = ["LICENSE", "NOTICE.md", "LICENSES/Freefall-MIT.txt"]
@@ -67,6 +72,13 @@ dependencies = [
   "pyobjc-framework-CoreAudio==13.1; sys_platform == 'darwin'",
   "pyobjc-framework-CoreText==13.1; sys_platform == 'darwin'",
 ]
+
+[project.urls]
+Homepage = "https://starixs.github.io/SeedDive/"
+Documentation = "https://starixs.github.io/SeedDive/install/"
+Repository = "https://github.com/starixs/SeedDive"
+Issues = "https://github.com/starixs/SeedDive/issues"
+Changelog = "https://github.com/starixs/SeedDive/releases"
 
 [project.optional-dependencies]
 # Live microphone input. Not needed for --voice-file.

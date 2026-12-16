@@ -1,8 +1,10 @@
-<h1 align="center"><img src="docs/seeddive/mark.png" alt="" width="36" align="absmiddle"> SeedDive</h1>
+<h1 align="center"><img src="docs/seeddive/mark.png" alt="" width="36" align="absmiddle"> SeedDive · 豆包桌面助手</h1>
 
-<p align="center"><strong>说话，你就明白了。</strong></p>
+<p align="center"><strong>说话，你就明白了。</strong>　用中文语音控制 Mac。</p>
 
-<p align="center">Starixs 首个以字节豆包 Seed 驱动全套模型任务、对标 OpenAI SkyDive 的中文桌面助手。</p>
+<p align="center">Starixs 首个以字节豆包 Seed 驱动全套模型任务、对标 OpenAI Skydive 的中文桌面助手。</p>
+
+<p align="center"><a href="https://starixs.github.io/SeedDive/">项目主页</a> · <a href="README.en.md">English</a> · <a href="https://starixs.github.io/SeedDive/install/">安装教程</a> · <a href="https://starixs.github.io/SeedDive/how-it-works/">工作原理</a></p>
 
 <p align="center">
   <a href="https://starixs.github.io/SeedDive/gif/"><img src="docs/seeddive/preview.gif" width="500" alt="你开口，豆包动手。听到「找到林小满，标个星」，橙色助手搜索姓名，点亮星标。"></a>
@@ -11,12 +13,14 @@
 </p>
 
 <p align="center">
-  <strong><a href="#install">在 Mac 上安装</a>　·　<a href="https://starixs.github.io/SeedDive/gif/#album">看连续四句</a>　·　<a href="https://starixs.github.io/SeedDive/">38.5 秒有声演示</a>　·　<a href="#credits">Freefall 贡献记录</a></strong>
+  <strong><a href="#install">在 Mac 上安装</a>　·　<a href="https://starixs.github.io/SeedDive/gif/#album">看连续四句</a>　·　<a href="https://starixs.github.io/SeedDive/demo/">有声实测</a>　·　<a href="#credits">Freefall 贡献记录</a></strong>
 </p>
 
-在 Mac 上用普通话说出需求，豆包看着你选的应用，帮你找控件、填内容、点击按钮。要是只想知道该点哪里，就选「指导」，让它指给你看。
+**SeedDive 是一款基于 Freefall 的中文 Mac 语音助手。** 选好共享应用，用普通话告诉豆包你想做什么。它可以看屏幕、指出控件、预演步骤，也可以在你授权后点击和输入。想自己动手时，选「指导」，让它指给你看。
 
-从听懂语音、看懂画面，到规划下一步、判断风险和核对结果，这条链路只用 **Doubao Seed 2.2 Turbo** 一个国产模型。在 Mac 上配置火山方舟北京地域的 API Key，就能试用下面的旅拍相册。无需 OpenAI API Key 或 ChatGPT 订阅。
+**SeedDive is a Mandarin voice agent for macOS** built by Starixs. This desktop agent uses ByteDance Doubao Seed 2.2 Turbo for screen understanding and computer use. [Read the English guide](https://starixs.github.io/SeedDive/en/).
+
+语音理解、看图、规划和核对结果都由字节跳动的国产模型 **Doubao Seed 2.2 Turbo** 处理，本机负责安全检查与执行。在 Mac 上配置火山方舟北京地域的 API Key，就能试用下面的旅拍相册。无需 OpenAI API Key 或 ChatGPT 订阅。
 
 > **源码公开，禁止未经授权的商业使用。** Starixs 有权许可的新增部分采用 [PolyForm Noncommercial 1.0.0](LICENSE)。上游和既有 MIT 授权继续有效。[查看许可范围](NOTICE.md)
 
@@ -28,7 +32,7 @@
   <sub>14.6 秒 · 按同一场豆包实测的四句指令和执行结果重绘。动画压缩了等待时间。</sub>
 </p>
 
-**[观看有声演示 · 可按语音指令跳转](https://starixs.github.io/SeedDive/)**　·　**[下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[仓库内视频](docs/seeddive/demo.mp4)　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
+**[观看 38.5 秒有声实测 · 可按语音指令跳转](https://starixs.github.io/SeedDive/demo/)**　·　**[下载有声 MP4](https://raw.githubusercontent.com/starixs/SeedDive/main/docs/seeddive/demo.mp4)**　·　[仓库内视频](docs/seeddive/demo.mp4)　·　[中文字幕](docs/seeddive/zh-CN.srt)　·　[每步真实画面](docs/seeddive/DEMO.md)　·　[动作回执](docs/seeddive/demo-results.json)
 
 | 我说的话 | 这一次，Mac 上发生了什么 |
 | --- | --- |
@@ -81,7 +85,9 @@ make open
 
 内置 FixtureApp 用于核对搜索和点击。片中的旅拍相册是单独的演示用例。只想离线验证本机流程，可以运行 `make demo`，它使用脚本模型，不会验证豆包效果。[常见问题与详细设置](DOUBAO.zh-CN.md)
 
-## 全套模型任务如何交给 Seed
+## 豆包如何看屏幕、听中文并操作 Mac？
+
+SeedDive 是一款能读懂图形界面的桌面智能体（GUI agent）。它通过火山方舟 Responses API 把画面、可用控件和普通话指令交给同一个模型。下面列出每个环节的实现与代码入口。[逐步查看一轮请求的数据流](https://starixs.github.io/SeedDive/how-it-works/)
 
 | 环节 | 负责方 | 关键实现 |
 | --- | --- | --- |
@@ -93,6 +99,24 @@ make open
 这里的「全套」指上表中的模型侧任务。当前版本使用方舟 Responses 接口，连续收音在本机分句，整段音频随当前画面和必要上下文送入模型。回复由 macOS 朗读。它不依赖额外的云端语音识别或合成服务，也不使用原生全双工音频连接。
 
 请避开含有个人资料、凭据、付款信息或未公开工作内容的窗口。模型会犯错，环境声也可能进入请求。保留高风险操作确认，先在测试窗口试用。[数据处理与私密报告](SECURITY.md)
+
+## 常见问题
+
+**用豆包控制 Mac，需要开通 ChatGPT 吗？**
+
+选择 Doubao (Ark) 后，只需为方舟北京地域的豆包模型准备调用权限和额度。已有 ChatGPT 订阅不能抵扣方舟费用。
+
+**能只共享一个应用吗？**
+
+可以。先选「仅一个应用」和目标应用，再同意共享。同一应用的其他窗口也可能包含在内。使用中的屏幕内容、控件文字、语音与相关上下文可能发送给方舟。
+
+**SeedDive 和 Freefall 有什么区别？**
+
+SeedDive 是 Starixs 独立发布的版本，重点提供豆包模型适配、中文浮窗和按句连续语音。与上游共用 Freefall 应用标识和本机配置。首次使用前请退出另一份应用及本机服务。
+
+**这是开源的 Skydive 替代方案吗？**
+
+SeedDive 对标 OpenAI Skydive 的语音桌面操作体验。仓库公开源码，Starixs 有权许可的新增部分限非商业使用。上游 Freefall 和既有 MIT 授权不变。使用前请查看[许可范围](NOTICE.md)。
 
 <a id="credits"></a>
 

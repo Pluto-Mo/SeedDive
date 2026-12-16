@@ -3,7 +3,8 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Nonactivating panel: showing the status must never move focus from the target.
+/// SeedDive displays Doubao voice and action status in this Chinese panel.
+/// Displaying status must leave keyboard focus in the shared application.
 final class ArkPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }

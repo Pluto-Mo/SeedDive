@@ -1,10 +1,12 @@
-# 在 Mac 上使用豆包版 Freefall
+# SeedDive 安装与使用指南｜用豆包语音控制 Mac
 
-本分支给 [Freefall](https://github.com/walidboulanouar/freefall) 增加火山方舟豆包适配、中文浮窗和按句连续语音。Starixs 原创部分采用[非商业许可](LICENSE)，上游代码保留 [MIT 声明](LICENSES/Freefall-MIT.txt)。详见[许可范围](NOTICE.md)。下文描述本仓库的 macOS 版本。上游是否已收录某项改动，请以相应的 PR 和主线源代码为准。
+SeedDive 由 [Starixs](https://github.com/starixs) 独立维护，在 [Freefall](https://github.com/walidboulanouar/freefall) 基础上增加火山方舟豆包适配、中文浮窗和按句连续语音。Starixs 原创部分采用[非商业许可](LICENSE)，上游代码保留 [MIT 声明](LICENSES/Freefall-MIT.txt)。详见[许可范围](NOTICE.md)。下文描述本仓库的 macOS 版本。上游是否已收录某项改动，请以相应的 PR 和主线源代码为准。
+
+[图文安装指南](https://starixs.github.io/SeedDive/install/) · [语音分句与中断原理](https://starixs.github.io/SeedDive/how-it-works/) · [四轮中文实测](https://starixs.github.io/SeedDive/demo/) · [English](README.en.md)
 
 ## 首次运行
 
-准备 macOS 14 或更高版本、Xcode Command Line Tools 和 Python 3.11 或更高版本。也可使用 uv。先在火山方舟北京地域确认有权使用 [Doubao Seed 2.2 Turbo](https://console.volcengine.com/ark/region:cn-beijing/model/detail?name=doubao-seed-2-2-turbo)，并准备自己的方舟 API Key。模型请求会消耗该账号的额度。
+准备 macOS 14 或更高版本、含 Swift 6 或更高版本的 Xcode Command Line Tools 和 Python 3.11 或更高版本。也可使用 uv。先在火山方舟北京地域确认有权使用 [Doubao Seed 2.2 Turbo](https://console.volcengine.com/ark/region:cn-beijing/model/detail?name=doubao-seed-2-2-turbo)，并准备自己的方舟 API Key。模型请求会消耗该账号的额度。
 
 在本仓库根目录执行
 

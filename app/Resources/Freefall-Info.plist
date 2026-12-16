@@ -41,6 +41,6 @@
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Freefall uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>MIT License</string>
+	<string>Freefall contributors (MIT). SeedDive additions by Starixs (PolyForm Noncommercial 1.0.0). See NOTICE.md for scope.</string>
 </dict>
 </plist>

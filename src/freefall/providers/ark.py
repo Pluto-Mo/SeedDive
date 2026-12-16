@@ -1,4 +1,9 @@
-"""Volcengine Ark Responses. A complete utterance is a WAV input, not an audio WebSocket."""
+"""SeedDive's Doubao Seed 2.2 Turbo adapter for Volcengine Ark Responses.
+
+The computer use planner can receive a complete WAV utterance, a screen
+frame and visible controls. The caller handles local speech segmentation
+and the macOS client executes accepted actions.
+"""
 from __future__ import annotations
 
 import base64

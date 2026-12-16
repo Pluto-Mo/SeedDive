@@ -1,7 +1,8 @@
-"""Hands-free Ark input. Split microphone PCM locally, submit complete utterances.
+"""Hands-free voice control in SeedDive with Doubao Seed on macOS.
 
-Ark Seed 2.2 Turbo emits text only. The Mac reads the reply. Local voice
-activity can interrupt it before transcription or another HTTP request.
+Split microphone PCM into utterances locally before calling Volcengine Ark.
+The Mac speaks the text response. New speech can interrupt pending work
+before transcription or another HTTP request.
 """
 from __future__ import annotations
 
