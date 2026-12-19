@@ -34,7 +34,7 @@ def test_all_profiles_are_offline_and_report_capabilities(monkeypatch):
     assert {r["live_model"] for r in data["trials"]} == {"untested"}
     failures = [r for r in data["trials"] if r["verdict"] == "failed"]
     assert not failures
-    assert data["summary"] == {"passed": 48, "failed": 0, "not_applicable": 2}
+    assert data["summary"] == {"passed": 61, "failed": 0, "not_applicable": 2}
     assert {(r["profile"], r["scenario"]) for r in data["trials"] if r["verdict"] == "not_applicable"} == {
         ("fake", "timeout"),
         ("fake", "refused"),
@@ -96,3 +96,16 @@ def test_register_an_existing_compatible_adapter(monkeypatch):
     monkeypatch.setitem(bench.PROFILES, "ollama", "chat")
     data = asyncio.run(bench.report(["ollama"]))
     assert data["summary"]["passed"] == 6 and not data["summary"]["failed"]
+
+
+def test_seed_and_qianwen_use_the_normalized_grid_and_reject_an_unconfirmed_action():
+    from freefall.commands import NORM1000
+
+    for name in ("ark", "bailian"):
+        result = asyncio.run(bench.probe(name, "fragmented"))
+        assert result["coordinate_space"] == NORM1000
+        assert result["parsed_clicks"] == [(32, 16)]
+        assert result["verdict"] == "passed"
+    conflict = asyncio.run(bench.probe("ark", "mismatch"))
+    assert conflict["error"] == "provider_error"
+    assert conflict["verdict"] == "passed" and not conflict["parsed_clicks"]

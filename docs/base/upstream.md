@@ -2,9 +2,9 @@
 
 基于 [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0) 和 [主线 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71)，从 [0.5.4 的最后一笔主线提交](https://github.com/starixs/SeedDive/commit/6cef0d7097869ab5fb561db0526790f887a751a3) 保留 SeedDive 的历史与授权。
 
-2026-12-19 UTC 的候选快照有 1,646 个开放 PR，含 92 个草稿。逐个读取提交与共同祖先的文件差异，使用 Git merge-tree 检查对 67d3757 的合并结果。其中 1,211 个没有文本冲突，435 个存在冲突。未对全部候选做人工逐行评审。主仓库其余三条分支均为依赖更新，保留已锁定版本。
+2026-12-19 UTC 的候选快照有 1,647 个开放 PR，含 92 个草稿。逐个读取提交与共同祖先的文件差异，使用 Git merge-tree 检查对 67d3757 的合并结果。其中 1,212 个没有文本冲突，435 个存在冲突。未对全部候选做人工逐行评审。主仓库其余三条分支均为依赖更新，保留已锁定版本。
 
-本次选入或适配 115 份提案，按 PR 编号去重。下表的提交链接指向本次采用的源版本，原提案仍由上游单独评审。未直接合入其他仓库的工作流、发布凭据、远端配置或生成物。上游代码与贡献者的权利见 [MIT 原文](../../LICENSES/Freefall-MIT.txt) 与 [NOTICE](../../NOTICE.md)。
+本次选入或适配 117 份提案，按 PR 编号去重。下表的提交链接指向本次采用的源版本，原提案仍由上游单独评审。未直接合入其他仓库的工作流、发布凭据、远端配置或生成物。上游代码与贡献者的权利见 [MIT 原文](../../LICENSES/Freefall-MIT.txt) 与 [NOTICE](../../NOTICE.md)。
 
 - #396 是 #988 的祖先，底层接入只应用一次。#852 沿用主线原地迁移采集过滤器的方案，移植切屏前的停止、丢弃排队输入、清理旧几何与控件、恢复时重新读取和测试，不引入第二套流重启逻辑。
 - 有前置要求的 16 份草稿只引入测试，连同 17 份前置实现一起验证。#2270 单独改进诊断。#1936 后续调整过测试函数顺序，此处使用更新后的版本。
@@ -99,7 +99,7 @@
 | [#2241](https://github.com/walidboulanouar/freefall/pull/2241) | [`cd0ef047d`](https://github.com/walidboulanouar/freefall/commit/cd0ef047dcc95037de1a535557a80e57f3ac7364) | [dhrish-s](https://github.com/dhrish-s) | 忽略流式保活空事件，验证异常字段 | 依赖实现 |
 | [#2270](https://github.com/walidboulanouar/freefall/pull/2270) | [`608d0c00d`](https://github.com/walidboulanouar/freefall/commit/608d0c00dadad22b6ae7439a06bb99c69b10de1d) | [dhrish-s](https://github.com/dhrish-s) | 诊断工具正确处理含有特殊字符的数据库路径 | 依赖实现 |
 
-## 额外选取的功能和修复（36）
+## 额外选取的功能和修复（38）
 
 | PR | 来源版本 | 提交账号 | 作用 | 整合方式 |
 |---|---|---|---|---|
@@ -139,3 +139,5 @@
 | [#2354](https://github.com/walidboulanouar/freefall/pull/2354) | [`948339fb5`](https://github.com/walidboulanouar/freefall/commit/948339fb56e16d6dd214dc6a146272f6dbff9af4) | [YichengQiao](https://github.com/YichengQiao) | 显示 Windows 和 Linux 客户端的超时上限 | 选入 |
 | [#2359](https://github.com/walidboulanouar/freefall/pull/2359) | [`f0d13133c`](https://github.com/walidboulanouar/freefall/commit/f0d13133c6b9eefed92ae80d895b839f0af0d8ac) | [YichengQiao](https://github.com/YichengQiao) | Linux 上仅屏幕工具要求连接桌面客户端，状态工具仍可用 | 选入 |
 | [#2369](https://github.com/walidboulanouar/freefall/pull/2369) | [`3b177c0a4`](https://github.com/walidboulanouar/freefall/commit/3b177c0a4ad5fcf35acd9c0f216e1350c9cc8438) | [YichengQiao](https://github.com/YichengQiao) | 流式文本的首个字节序标记不会吞掉第一个增量 | 选入 |
+| [#2391](https://github.com/walidboulanouar/freefall/pull/2391) | [`63f8671c8`](https://github.com/walidboulanouar/freefall/commit/63f8671c895050c4775e127f38c7d7f6714977e8) | [YichengQiao](https://github.com/YichengQiao) | 指导卡片未显示时不能把内部记录或等待当作答复 | 与 #1936 的答复交付测试合用 |
+| [#2400](https://github.com/walidboulanouar/freefall/pull/2400) | [`be820b3ca`](https://github.com/walidboulanouar/freefall/commit/be820b3ca3f99f326c40b961bcc929a6972347e8) | [YichengQiao](https://github.com/YichengQiao) | Windows 后台明确拒绝写入时重新获取画面和控件表再规划 | 保留 #1057 的写错字段停止检查 |

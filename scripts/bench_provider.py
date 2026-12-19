@@ -27,6 +27,8 @@ from freefall.providers.fake import FakeProvider
 
 # Vendor -> wire format. Profiles are reviewed code, never modules from an input file.
 PROFILES = {
+    "ark": "ark",
+    "bailian": "bailian",
     "openai-compatible": "chat",
     "openrouter": "chat",
     "vercel": "vercel",
@@ -46,10 +48,22 @@ CLICK = ToolSpec(
 
 def events(wire: str, scenario: str) -> list[dict]:
     """The same point sent through text, a native action, or tool arguments."""
-    text = "click 500 500\n" if wire == "gemini" else "click 32 16\n"
+    text = "click 500 500\n" if wire in {"gemini", "ark", "bailian"} else "click 32 16\n"
+    if scenario == "mismatch":
+        # No newline: an unconfirmed last line must never reach parser.flush().
+        text = text.rstrip()
     pieces = [] if scenario == "empty" else [text[:3], text[3:]] if scenario == "fragmented" else [text]
     usage = scenario != "no_usage"
     tokens = {"input_tokens": 17, "output_tokens": 5} if usage else {}
+    if wire == "ark":
+        final = "click 100 200" if scenario == "mismatch" else "".join(pieces)
+        output = [{"type": "message", "content": [{"type": "output_text", "text": final}]}]
+        response = {"status": "completed", "output": output}
+        if usage:
+            response["usage"] = tokens
+        return [dict(type="response.output_text.delta", delta=x) for x in pieces] + [
+            dict(type="response.completed", response=response)
+        ]
     if wire == "responses":
         return [dict(type="response.output_text.delta", delta=x) for x in pieces] + [
             dict(type="response.completed", response={"usage": tokens})
@@ -142,6 +156,7 @@ async def probe(vendor: str, scenario: str) -> dict:
         patch.object(httpx, "AsyncClient", client),
         patch.object(_http, "_clients", {}),
         patch.object(cfg, "api_key", return_value="fixture"),
+        patch.object(cfg, "base_url", return_value="http://127.0.0.1:1"),
     ):
         if wire == "fake":
             model = FakeProvider(
@@ -171,6 +186,9 @@ async def probe(vendor: str, scenario: str) -> dict:
     timing = model.timing
     tokens = [timing.input_tokens, timing.output_tokens]
     expected_error = {"refused": "provider_error", "timeout": "timeout"}.get(scenario)
+    if wire in {"ark", "bailian"} and scenario in {"timeout", "empty", "mismatch"}:
+        # These adapters deliberately redact transport errors and reject empty streams.
+        expected_error = "provider_error"
     expected_click = scenario in {"single", "fragmented", "no_usage"}
     operations = [c for c in commands if isinstance(c, Command) and c.verb in MUTATING | {"release", "point"}]
     checks = {
@@ -186,6 +204,10 @@ async def probe(vendor: str, scenario: str) -> dict:
         if expected_click
         else not operations,
     }
+    if wire == "ark":
+        checks["no_retention"] = body.get("store") is False
+    if wire == "bailian":
+        checks["direct_response"] = body.get("enable_thinking") is False
     if expected_click:
         checks["timing"] = (
             timing.first_token_at is not None
@@ -214,6 +236,8 @@ async def report(profiles):
     rows = []
     for vendor in profiles:
         cases = list(SCENARIOS)
+        if PROFILES[vendor] == "ark":
+            cases.append("mismatch")
         if PROFILES[vendor] in {"vercel", "cu"}:
             cases.append("bad_tool")
         for scenario in cases:

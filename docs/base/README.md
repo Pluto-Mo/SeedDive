@@ -35,11 +35,16 @@ cargo run --locked --manifest-path clients/Cargo.toml -p freefall-linux -- --fak
 - 客户端 `--stay 30` 可让已获授权的会话保持 30 秒。它会开启采集，不能与 `--text` 同用。双击 Esc 可停止。除非确实需要接入 MCP，请使用默认的单次运行。
 - 重复停止词、12 条中文即时命令、中文否定前的停顿、后台输入回读、相同 JPEG 去重、长会话诊断上限、辅助功能批量读取与历史合并写入都有离线测试。查看[首击评测](../../scripts/bench_click.md)、[工具轨迹评测](../../scripts/bench_tools.md)和[回归说明](../../scripts/bench_regressions.md)。
 
+## 请求没有确认完成时
+
+指导卡片被客户端拒绝时，内部笔记、等待或清空标注都不能算作用户看到了答复。服务会请求一条客户端支持的提示。Windows 后台输入只有在控件明确报告未接受文字时才等待新帧和已更新的控件表，最多等待五秒。写入时发生错误、超时或回执指向另一个输入框时会停止，避免重复提交。
+
 ## 开发核验
 
 ```sh
 make venv
 mkdir -p .scratch
+.venv/bin/python scripts/bench_provider.py --profile ark --profile bailian
 .venv/bin/python scripts/bench_speech.py --compare-endpoints > .scratch/endpoints.json
 .venv/bin/python scripts/bench_regressions.py --speech-controls .scratch/endpoints.json
 make test-python

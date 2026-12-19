@@ -28,6 +28,14 @@ file name, and why each did not count); titles can name your files, so edit
 them before sharing that list.
 Esc twice stops everything.
 
+In Background mode, if Windows reports that an element takes no text
+before an insert starts, Freefall waits up to five seconds for a newer
+frame and an updated or reconfirmed element list. If either is missing,
+the task stops. Otherwise the planner can choose a different field on
+its next turn. The client never automatically resends
+the text. An error during the write still stops the task because some
+text may already have reached the app.
+
 Command results and replies go to stdout. The exit status is 0 when the task
 is done, when you stopped it with Esc twice, when there was no `--text`
 (a connection check), or when `--stay` ran out; 1 when the brain stopped the

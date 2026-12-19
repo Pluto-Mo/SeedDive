@@ -4,6 +4,7 @@ Run from the checkout with the Freefall virtual environment active.
 
 ```sh
 python scripts/bench_provider.py > adapters.json
+python scripts/bench_provider.py --profile ark --profile bailian
 python scripts/bench_provider.py --profile openai-compatible --profile vercel
 ```
 
@@ -29,7 +30,7 @@ an action. An empty stream or a refusal passes its negative control only
 when it produces no action and the expected error behavior.
 
 For positive controls the parser must receive one left click at the center
-of a 64 × 32 frame. Gemini text uses a 0–1000 grid. Gemini Computer Use
+of a 64 × 32 frame. Doubao Seed, Qianwen and Gemini text use a 0–1000 grid. The Ark fixture also checks that the store flag is off and an unfinished command with a conflicting final copy cannot run. Gemini Computer Use
 already converts its native action into pixels. Usage must remain unknown
 when the fixture omits it. Timing checks cover event order only.
 
