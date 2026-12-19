@@ -103,3 +103,20 @@ def test_catalog_preserves_every_original_reference():
     assert len({row["源文件"] for row in rows}) == 153
     assert len({row["区域"] for row in rows}) == 33
     assert all(row["替换方案"] and row["参考项"] for row in rows)
+
+
+def test_no_local_workstation_paths_are_embedded_in_desktop_art():
+    orbit = RES / "SeedDive/Orbit.png"
+    for asset in [orbit, RES / "AppIcon.icns", WIN / "SeedDive.ico", *WIN.glob("*.bmp"), *ROOT.glob("assets/*.png")]:
+        data = asset.read_bytes()
+        assert b"/Users/" not in data and b"/home/" not in data and b"\\Users\\" not in data, asset.name
+    # A stamp can contain a workstation path even when it isn't drawn.
+    data = orbit.read_bytes()
+    offset = 8
+    while offset < len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        if kind in (b"tEXt", b"zTXt", b"iTXt"):
+            assert data[offset + 8 : offset + 13] != b"File\x00"
+        offset += size + 12
+    assert offset == len(data)
+    assert "scene.render.use_stamp_filename = False" in read(ROOT / "scripts/design/seed_sculpture.py")

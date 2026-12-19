@@ -36,6 +36,16 @@ scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"
 scene.render.image_settings.color_depth = "8"
 scene.render.film_transparent = True
+# Blender writes File into a PNG text chunk even when the on-image stamp
+# is disabled. Do not publish a source path or the export date.
+scene.render.use_stamp = False
+scene.render.use_stamp_filename = False
+scene.render.use_stamp_date = False
+scene.render.use_stamp_time = False
+scene.render.use_stamp_render_time = False
+scene.render.use_stamp_frame = False
+scene.render.use_stamp_camera = False
+scene.render.use_stamp_scene = False
 scene.render.filepath = str(args.dest.resolve())
 scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
