@@ -1372,6 +1372,10 @@ def join_continuations(text: str) -> str:
 
 def normalize_for_deny(text: str) -> str:
     """Undo shell obfuscation for the deny check only; the typed text is unchanged."""
+    # With no interpolation, quote or escape markers, all seven readings
+    # below are the same string. The caller still applies the full policy.
+    if "$" not in text and "'" not in text and '"' not in text and "\\" not in text:
+        return text
     out = re.sub(r"\$\{IFS\}|\$IFS", " ", text)
     # A backslash before a line break continues the command on the next line.
     # The shell joins the two with nothing between them; this keeps a space,
