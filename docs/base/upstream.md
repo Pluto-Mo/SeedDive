@@ -2,15 +2,16 @@
 
 基于 [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0) 和 [主线 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71)，从 [0.5.4 的最后一笔主线提交](https://github.com/starixs/SeedDive/commit/6cef0d7097869ab5fb561db0526790f887a751a3) 保留 SeedDive 的历史与授权。
 
-2026-12-19 UTC 的候选快照有 1,647 个开放 PR，含 92 个草稿。逐个读取提交与共同祖先的文件差异，使用 Git merge-tree 检查对 67d3757 的合并结果。其中 1,212 个没有文本冲突，435 个存在冲突。未对全部候选做人工逐行评审。主仓库其余三条分支均为依赖更新，保留已锁定版本。
+2026-12-19 UTC 的候选快照有 1,660 个开放 PR，含 91 个草稿。逐个读取提交与共同祖先的文件差异，使用 Git merge-tree 检查对 67d3757 的合并结果。其中 1,227 个没有文本冲突，433 个存在冲突。未对全部候选做人工逐行评审。主仓库其余三条分支均为依赖更新，保留已锁定版本。
 
-本次选入或适配 117 份提案，按 PR 编号去重。下表的提交链接指向本次采用的源版本，原提案仍由上游单独评审。未直接合入其他仓库的工作流、发布凭据、远端配置或生成物。上游代码与贡献者的权利见 [MIT 原文](../../LICENSES/Freefall-MIT.txt) 与 [NOTICE](../../NOTICE.md)。
+本次选入或适配 124 份提案，按 PR 编号去重。下表的提交链接指向本次采用的源版本，原提案仍由上游单独评审。未直接合入其他仓库的工作流、发布凭据、远端配置或生成物。上游代码与贡献者的权利见 [MIT 原文](../../LICENSES/Freefall-MIT.txt) 与 [NOTICE](../../NOTICE.md)。
 
+- 首次整理了 1,647 个提案，随后补查 13 个新提案和 16 个分支引用差异。以 2026-12-19 17:14 UTC 的开放列表为边界，已选 #1036、#2349、#2400 使用复核后的版本。#637 的拉取引用与提交者分支不一致，按 PR 接口和提交者分支共同指向的提交核对。
 - #396 是 #988 的祖先，底层接入只应用一次。#852 沿用主线原地迁移采集过滤器的方案，移植切屏前的停止、丢弃排队输入、清理旧几何与控件、恢复时重新读取和测试，不引入第二套流重启逻辑。
-- 有前置要求的 16 份草稿只引入测试，连同 17 份前置实现一起验证。#2270 单独改进诊断。#1936 后续调整过测试函数顺序，此处使用更新后的版本。
+- 有前置要求的 17 份我方草稿只引入测试。首次整理的 16 份对应 17 份前置实现，后补的 #2416 与 #2400 配套。#2270 单独改进诊断。#1936 后续调整过测试函数顺序，此处使用更新后的版本。
 - 筛选考虑数据去向、确认和停止机制、跨平台可维护性与现有测试。外部工具自动运行、远程代确认、后台定时执行、整套实验桌面端和摄像头手势没有纳入此版。未引入私有研究数据或个人设备配置。
 
-## 维护者的公开提案（61）
+## 维护者的公开提案（65）
 
 | PR | 来源版本 | 提交账号 | 作用 | 整合方式 |
 |---|---|---|---|---|
@@ -40,7 +41,7 @@
 | [#917](https://github.com/walidboulanouar/freefall/pull/917) | [`2ec11df5e`](https://github.com/walidboulanouar/freefall/commit/2ec11df5ec5fc58108dca2f9b6e307800801abbd) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | T17 模型证据卡 | 选入 |
 | [#922](https://github.com/walidboulanouar/freefall/pull/922) | [`e453290aa`](https://github.com/walidboulanouar/freefall/commit/e453290aad94ab67912a2043333e1b8a1169460d) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | T18 离线回归验收 | 选入 |
 | [#988](https://github.com/walidboulanouar/freefall/pull/988) | [`ef62f55aa`](https://github.com/walidboulanouar/freefall/commit/ef62f55aa7d4decca7eab6794d0521b77c9e934a) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 可打断的豆包 Live | 含 #396，与 #1928 协调 |
-| [#1036](https://github.com/walidboulanouar/freefall/pull/1036) | [`1fd8e97d0`](https://github.com/walidboulanouar/freefall/commit/1fd8e97d0050b0f1ec29ef9e82bf9cf83c47d2d6) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 点击结果归因与固定坐标对照 | 选入 |
+| [#1036](https://github.com/walidboulanouar/freefall/pull/1036) | [`6ba017bec`](https://github.com/walidboulanouar/freefall/commit/6ba017becafeaca92059b37016f2cc0b17ccdd54) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 点击结果归因与固定坐标对照 | 选入 |
 | [#1047](https://github.com/walidboulanouar/freefall/pull/1047) | [`4cc85a3b7`](https://github.com/walidboulanouar/freefall/commit/4cc85a3b7595e80f69ebbc4ff2eac8b516c5a395) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 中文否定句与停顿 | 选入 |
 | [#1049](https://github.com/walidboulanouar/freefall/pull/1049) | [`8497dfaaf`](https://github.com/walidboulanouar/freefall/commit/8497dfaaf706b95e71bdf41ada5fd7e8367dfd7f) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 切换代理后更新 HTTP 连接池 | 选入 |
 | [#1056](https://github.com/walidboulanouar/freefall/pull/1056) | [`c5d40721f`](https://github.com/walidboulanouar/freefall/commit/c5d40721fbcaac881b4acc0d0aa999c4ab41da7d) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 同名控件缺宽度时，避免选错下一行 | 选入 |
@@ -75,6 +76,10 @@
 | [#2370](https://github.com/walidboulanouar/freefall/pull/2370) | [`88627ee7e`](https://github.com/walidboulanouar/freefall/commit/88627ee7ef9921309cfeafe4b5807a1719370728) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 测试保留计时文件并及时关闭句柄 | 选入 |
 | [#2380](https://github.com/walidboulanouar/freefall/pull/2380) | [`b2accd65b`](https://github.com/walidboulanouar/freefall/commit/b2accd65b64aed5adfaa347ada313a93d2b017f6) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | Mac 把 Grok 的两种直连名称合为一个 xAI | 选入 |
 | [#2386](https://github.com/walidboulanouar/freefall/pull/2386) | [`6170f9ab3`](https://github.com/walidboulanouar/freefall/commit/6170f9ab3f495809decb0ef96d4cb6a69f5c76b5) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 等待超时后继续原任务，防止读到同编号的新任务 | 测试，配套 #1941 |
+| [#2409](https://github.com/walidboulanouar/freefall/pull/2409) | [`a9621371f`](https://github.com/walidboulanouar/freefall/commit/a9621371f4479feafa1b3395aec0d03ad8a93f1e) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 后台规划时提示已绑定的 Windows 应用，只发送净化的文件名 | 与 macOS 后台提示并存 |
+| [#2414](https://github.com/walidboulanouar/freefall/pull/2414) | [`2146035e9`](https://github.com/walidboulanouar/freefall/commit/2146035e90eb9f7ad9095a4a417caa4537850e11) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 回放时标出被跳过的重复指令，不重复计算派发 | 保留原始日志数据 |
+| [#2415](https://github.com/walidboulanouar/freefall/pull/2415) | [`72c603d3f`](https://github.com/walidboulanouar/freefall/commit/72c603d3f4be415f8e2249342234c604955f1d7b) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 复制截图不代替上一步点击的画面验证 | 无法确认时停止重试 |
+| [#2416](https://github.com/walidboulanouar/freefall/pull/2416) | [`0adec9d38`](https://github.com/walidboulanouar/freefall/commit/0adec9d38c79bb90ad1a966ebcfb07d6fb6a4c8a) | [jiangjiangshishi123](https://github.com/jiangjiangshishi123) | 第二个控件拒绝输入后，前后两个任务的状态互不覆盖 | 草稿测试，配套 #2400 |
 
 ## 配套行为与诊断（18）
 
@@ -99,7 +104,7 @@
 | [#2241](https://github.com/walidboulanouar/freefall/pull/2241) | [`cd0ef047d`](https://github.com/walidboulanouar/freefall/commit/cd0ef047dcc95037de1a535557a80e57f3ac7364) | [dhrish-s](https://github.com/dhrish-s) | 忽略流式保活空事件，验证异常字段 | 依赖实现 |
 | [#2270](https://github.com/walidboulanouar/freefall/pull/2270) | [`608d0c00d`](https://github.com/walidboulanouar/freefall/commit/608d0c00dadad22b6ae7439a06bb99c69b10de1d) | [dhrish-s](https://github.com/dhrish-s) | 诊断工具正确处理含有特殊字符的数据库路径 | 依赖实现 |
 
-## 额外选取的功能和修复（38）
+## 额外选取的功能和修复（41）
 
 | PR | 来源版本 | 提交账号 | 作用 | 整合方式 |
 |---|---|---|---|---|
@@ -135,9 +140,12 @@
 | [#2287](https://github.com/walidboulanouar/freefall/pull/2287) | [`492789629`](https://github.com/walidboulanouar/freefall/commit/4927896296174c97033335b3aec3bb1e976c78b2) | [fraco-oxza](https://github.com/fraco-oxza) | Linux 识别 Chromium 控件的默认按压动作 | 选入 |
 | [#2336](https://github.com/walidboulanouar/freefall/pull/2336) | [`941c25391`](https://github.com/walidboulanouar/freefall/commit/941c25391aa1b3a038fc3f35e2d4da16862d1ccd) | [Dhanvin1520](https://github.com/Dhanvin1520) | 支持日期型 Retry-After，另补方舟 429 集成回归 | 增加日期型限流回归 |
 | [#2339](https://github.com/walidboulanouar/freefall/pull/2339) | [`122e066c6`](https://github.com/walidboulanouar/freefall/commit/122e066c6f8a99caa75d33cf88432bd994a009e0) | [unknown-person-gif](https://github.com/unknown-person-gif) | Windows 正确配对 COM 初始化与释放 | 选入 |
-| [#2349](https://github.com/walidboulanouar/freefall/pull/2349) | [`b8689e79b`](https://github.com/walidboulanouar/freefall/commit/b8689e79b92b821ceea82837f493c8465dc426e2) | [YichengQiao](https://github.com/YichengQiao) | AppImage 启动 MCP 时无需初始化桌面 | 选入 |
+| [#2349](https://github.com/walidboulanouar/freefall/pull/2349) | [`eedc02c74`](https://github.com/walidboulanouar/freefall/commit/eedc02c7408bd85e1213fb0af070aab96cdf45d6) | [YichengQiao](https://github.com/YichengQiao) | AppImage 启动 MCP 时无需初始化桌面 | 选入 |
 | [#2354](https://github.com/walidboulanouar/freefall/pull/2354) | [`948339fb5`](https://github.com/walidboulanouar/freefall/commit/948339fb56e16d6dd214dc6a146272f6dbff9af4) | [YichengQiao](https://github.com/YichengQiao) | 显示 Windows 和 Linux 客户端的超时上限 | 选入 |
 | [#2359](https://github.com/walidboulanouar/freefall/pull/2359) | [`f0d13133c`](https://github.com/walidboulanouar/freefall/commit/f0d13133c6b9eefed92ae80d895b839f0af0d8ac) | [YichengQiao](https://github.com/YichengQiao) | Linux 上仅屏幕工具要求连接桌面客户端，状态工具仍可用 | 选入 |
 | [#2369](https://github.com/walidboulanouar/freefall/pull/2369) | [`3b177c0a4`](https://github.com/walidboulanouar/freefall/commit/3b177c0a4ad5fcf35acd9c0f216e1350c9cc8438) | [YichengQiao](https://github.com/YichengQiao) | 流式文本的首个字节序标记不会吞掉第一个增量 | 选入 |
 | [#2391](https://github.com/walidboulanouar/freefall/pull/2391) | [`63f8671c8`](https://github.com/walidboulanouar/freefall/commit/63f8671c895050c4775e127f38c7d7f6714977e8) | [YichengQiao](https://github.com/YichengQiao) | 指导卡片未显示时不能把内部记录或等待当作答复 | 与 #1936 的答复交付测试合用 |
-| [#2400](https://github.com/walidboulanouar/freefall/pull/2400) | [`be820b3ca`](https://github.com/walidboulanouar/freefall/commit/be820b3ca3f99f326c40b961bcc929a6972347e8) | [YichengQiao](https://github.com/YichengQiao) | Windows 后台明确拒绝写入时重新获取画面和控件表再规划 | 保留 #1057 的写错字段停止检查 |
+| [#2400](https://github.com/walidboulanouar/freefall/pull/2400) | [`c054d13b3`](https://github.com/walidboulanouar/freefall/commit/c054d13b325008a49c8542b8589aec84846f23ff) | [YichengQiao](https://github.com/YichengQiao) | Windows 后台明确拒绝写入时重新获取画面和控件表再规划 | 保留 #1057 的写错字段停止检查 |
+| [#2403](https://github.com/walidboulanouar/freefall/pull/2403) | [`e504743ac`](https://github.com/walidboulanouar/freefall/commit/e504743ac04993881b1680f64b085b18096d681a) | [PR0M4XIMUS](https://github.com/PR0M4XIMUS) | 未编译 PipeWire 时在 Wayland 共享授权前说明缺少依赖 | 离线拒绝路径与连接探测分离 |
+| [#2407](https://github.com/walidboulanouar/freefall/pull/2407) | [`6dffd6710`](https://github.com/walidboulanouar/freefall/commit/6dffd6710b24053d56d2445564d33e49437d8d6a) | [nomobuilds](https://github.com/nomobuilds) | 先验证任务编号，再激活、结束、移除或查询 | 拒绝浮点数、布尔值和越界编号 |
+| [#2408](https://github.com/walidboulanouar/freefall/pull/2408) | [`d7b751187`](https://github.com/walidboulanouar/freefall/commit/d7b751187e7c8c52881f31a5ace5a4ea4f255d7a) | [ArpanShukla-AB](https://github.com/ArpanShukla-AB) | Linux 不可写字段只禁止输入，仍可定位或点击 | 可选协议字段并同步 Swift、Rust 与 Python |

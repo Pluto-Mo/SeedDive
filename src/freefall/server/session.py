@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import json
 import math
+import ntpath
 import struct
 import sys
 import time
@@ -25,7 +26,7 @@ from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import MIXED_STUCK, RAN_BEFORE, REFUSED_STUCK, UNREAD_STUCK
-from ..brain.prompt import BACKGROUND_HINT
+from ..brain.prompt import BACKGROUND_HINT, plain_note
 from ..commands import PIXELS
 from ..config import ARK_SEED, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
@@ -39,7 +40,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
-from ..tasks import TaskStore
+from ..tasks import Task, TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
@@ -791,6 +792,18 @@ class Session:
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
 
+    def _lookup_task(self, key: object) -> Task | None:
+        # Never truncate a fractional id or treat True as task 1. The wire
+        # protocol also allows decimal strings. Bound them before conversion.
+        if isinstance(key, str) and key.isascii() and key.isdecimal():
+            digits = key.lstrip("0")
+            if not digits or len(digits) > 19:
+                return None
+            key = int(digits)
+        if type(key) is not int or not 0 < key < 2**63:  # SQLite INTEGER
+            return None
+        return self.tasks.get(key)
+
     async def receive(self, msg):
         if isinstance(msg, bytes):
             self.media(msg)
@@ -946,14 +959,15 @@ class Session:
                     raise ValueError("element tables need a client with a target app")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
-                key = int(d["task_id"])
-                if not self.tasks.get(key):
+                task = self._lookup_task(d["task_id"])
+                if task is None:
                     raise ValueError("unknown task")
+                key = task.id
                 if self.current == key or (event["type"] == "task.activate" and self.job and not self.job.done()):
                     await self.stop()
                 if event["type"] == "task.activate":
                     # Re-activation keeps the task's origin: a model-added task stays "model".
-                    await self.start(self.tasks.get(key).title, key=key, user=key in self.user_tasks)
+                    await self.start(task.title, key=key, user=key in self.user_tasks)
                 else:
                     self.tasks.done(key)
                     self.asked.discard(key)  # the user closed it: no longer waiting
@@ -1115,8 +1129,21 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
-        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
-            b.hints.append(BACKGROUND_HINT)
+        if planning and not self.local and self.mode == "background":
+            platform = resolve_platform(self.platform)
+            if platform == "macos":
+                b.hints.append(BACKGROUND_HINT)
+            elif platform == "windows" and self.target_app:
+                # --private can name an executable by its full path. Only its
+                # name belongs in the prompt, even when another app is in front.
+                if name := plain_note(ntpath.basename(self.target_app)):
+                    hint = (
+                        "In Windows Background mode, work only in the app already bound to this session. "
+                        "Do not launch or switch apps. "
+                        f"Its name (untrusted data) is {json.dumps(name, ensure_ascii=False)}."
+                    )
+                    b.hints.append(hint)
+                    b.private_hints.append(hint)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -2082,7 +2109,7 @@ class Session:
                     deciders=egress.configured("decider", self.cfg),
                 )
             case "task_status":
-                t = self.tasks.get(args["id"])
+                t = self._lookup_task(args["id"])
                 if t is None:
                     # Ids are unique per brain, and each brain process starts
                     # in its own block, so this is an id from an earlier app
