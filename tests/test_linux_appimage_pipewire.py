@@ -89,6 +89,11 @@ def test_the_brain_alone_does_not_need_libpipewire(appdir):
     assert done.returncode == 0 and (appdir / "brain.started").exists()
 
 
+def test_the_build_marks_a_pipewire_client():
+    script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
+    assert 'usr/share/seeddive/needs-libpipewire"' in script
+
+
 @pytest.mark.parametrize("args", [(), ("--help",), ("--http", "127.0.0.1:8766")])
 def test_mcp_uses_bundled_python_without_the_desktop_client(appdir, args):
     request = '{"jsonrpc":"2.0","id":"测试","method":"ping"}\n'.encode("utf-8")
@@ -103,8 +108,3 @@ def test_mcp_uses_bundled_python_without_the_desktop_client(appdir, args):
     assert (appdir / "mcp.args").read_text(encoding="utf-8").splitlines() == ["-I", "-m", "freefall.cli", "mcp", *args]
     assert done.stdout == request
     assert not (appdir / "client.started").exists() and not (appdir / "brain.started").exists()
-
-
-def test_the_build_marks_a_pipewire_client():
-    script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
-    assert 'usr/share/seeddive/needs-libpipewire"' in script

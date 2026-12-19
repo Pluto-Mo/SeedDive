@@ -64,7 +64,7 @@ make open
 
 ## 连接其他 Agent
 
-`make venv` 后，用 `.venv/bin/seeddive mcp` 启动标准输入输出服务。当前提供 11 个工具，保留 `freefall_*` 调用名。先用 `freefall_status` 检查模式和会话，该调用不读取截图。授权观察后，再使用 `freefall_observe`。任务超时先查状态，避免重复执行。
+`make venv` 后，用 `.venv/bin/seeddive mcp` 启动标准输入输出服务。当前提供 11 个工具，保留 `freefall_*` 调用名。先用 `freefall_status` 检查模式和会话，该调用不读取截图。授权观察后，再使用 `freefall_observe`。任务超时先查状态，避免重复执行。命令行回放用 [skipped repeat] 标出跳过的重复命令。
 
 [连接示例与工具清单](MCP-CLIENTS.md)　·　[首击评测](scripts/bench_click.md)　·　[工具轨迹评测](scripts/bench_tools.md)　·　[回归方法](scripts/bench_regressions.md)
 
@@ -73,7 +73,7 @@ make open
 ## 版本与来源
 
 - [main](https://github.com/starixs/SeedDive/tree/main) 是 SeedDive 0.7.0。参见[设计规范](docs/design/README.md)、[控件与样式清单](docs/design/inventory.md)和[实现核对表](docs/design/implementation.md)。
-- [base](https://github.com/starixs/SeedDive/tree/base) 保留界面更换前的 0.6.0 基线，以 [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0) 及其后 6 个主线提交为基础。117 项公开提案经选择整合，部分采用移植或适配。逐项来源和署名见[整合记录](docs/base/upstream.md)。
+- [base](https://github.com/starixs/SeedDive/tree/base) 保留界面更换前的 0.6.0 基线，以 [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0) 及其后 6 个主线提交为基础。124 项公开提案经选择整合，部分采用移植或适配。逐项来源和署名见[整合记录](docs/base/upstream.md)。
 - [0.5.4 及更早版本](https://github.com/starixs/SeedDive/tree/6cef0d7097869ab5fb561db0526790f887a751a3)保留早期实现。[四轮相册演示](docs/seeddive/DEMO.md)、[语音测试](docs/seeddive/voice-checks.json)和[原始基准报告](BENCHMARKS.md)都有各自的实验环境，不能据此推断当前版本的成功率或耗时。
 
 感谢 [Freefall 项目](https://github.com/walidboulanouar/freefall)及其贡献者。SeedDive 由参与[豆包适配](https://github.com/walidboulanouar/freefall/pull/396)的 [@jiangjiangshishi123](https://github.com/jiangjiangshishi123) 发起，是独立维护的社区项目。品牌名称只说明兼容性。

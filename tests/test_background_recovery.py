@@ -14,6 +14,7 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -22,8 +23,9 @@ from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 from freefall.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
 from freefall.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
+from freefall.telemetry import Telemetry, read_run
 from brain_host import as_brain_host
-from test_server import ack, client, send, until
+from test_server import ack, client, frame, send, until
 
 import base64
 from io import BytesIO
@@ -227,6 +229,60 @@ async def run_tasks(ws, s, texts, via="user"):
         await until(ws, "computer.label.updated", label="Listening")
 
 
+@pytest.mark.parametrize(
+    ("target", "name", "state"),
+    [
+        ("FixturePad", "FixturePad", {}),
+        (r"C:\FixtureDir\文档.exe", "文档.exe", {"frontmost_app": None}),
+    ],
+)
+def test_windows_background_names_the_bound_app_on_each_turn(monkeypatch, tmp_path, target, name, state):
+    """#1226: even with no foreground app, the planner knows where input goes."""
+    as_brain_host(monkeypatch, "windows")
+    seen = []
+    planner(monkeypatch, [["press win+r"], ['done "ok"']], seen)
+
+    async def run():
+        async with client("background", platform="windows", target_app=target, app_notes=False) as (ws, s):
+            s.telemetry = Telemetry(tmp_path, s.clock)
+            if state:
+                await send(ws, "client.state", **state)
+            await run_tasks(ws, s, ["describe the panel"])
+            assert all(name not in h for h in s.brain(planning=False).hints)
+            return s.telemetry.path
+
+    path = asyncio.run(run())
+    logged = [row["context"] for row in read_run(path) if row["type"] == "turn"]
+    assert len(logged) == len(seen) == 2
+    assert "refused: in Background mode" in seen[1][1]
+    for (system, context), record in zip(seen, logged):
+        assert name in context and name not in system and name not in record
+        assert "FixtureDir" not in system + context + record
+        hint = next(line for line in context.splitlines() if name in line)
+        assert "untrusted" in hint and "Background" in hint
+
+
+@pytest.mark.parametrize(
+    ("platform", "mode", "target"),
+    [
+        ("windows", "background", None),
+        ("windows", "dry-run", "FixturePad"),
+        ("macos", "background", "FixturePad"),
+        ("linux", "background", "FixturePad"),
+    ],
+)
+def test_windows_binding_hint_is_only_for_a_bound_background_planner(monkeypatch, platform, mode, target):
+    as_brain_host(monkeypatch, platform)
+
+    async def run():
+        async with client(mode, platform=platform, target_app=target) as (_, s):
+            s.state["frontmost_app"] = "Other"
+            b = s.brain(planning=True)
+            assert not b.private_hints and all("FixturePad" not in h for h in b.hints)
+
+    asyncio.run(run())
+
+
 def test_a_follow_up_task_sees_what_was_asked_and_done_before(monkeypatch):
     """Demo parity: "Write me a haiku about that game" after a game task, or
     "make the title bigger" after writing it, needs the earlier requests.
@@ -343,9 +399,14 @@ def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
     seen = []
     planner(monkeypatch, [["copy 10 20 50 40", 'done "copied the board"']], seen)
 
+    wait_change_after = AsyncMock(return_value=None)
+    decider = FakeDecider({"step_done": 0.95})
+    monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: decider)
+
     async def run():
         async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
+            monkeypatch.setattr(s.ring, "wait_change_after", wait_change_after)
             await send(ws, "input.text.append", text="take a screenshot of just the board")
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "copy 10 20 50 40"
@@ -354,11 +415,51 @@ def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
             await ack(ws, c)
             # The user's clipboard was replaced: SeedDive says so.
             assert (await until(ws, "say"))["text"] == CLIPBOARD_NOTICE
+            brain = s.planning
             await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
             await until(ws, "task.updated", state="done")
+            return brain
 
-    asyncio.run(run())
+    brain = asyncio.run(run())
     assert "copy X Y W H" in seen[0][0]
+    wait_change_after.assert_not_called()  # writing the clipboard posts no input to the app
+    # While the model keeps writing, a copy still gets the replan watch's grace period.
+    assert brain._last_action_t == brain.timings[0].dispatched_t is not None
+    assert any("step_done" in call["questions"] for call in decider.calls)
+
+
+@pytest.mark.parametrize(("changed", "score"), [(False, 0.62), (False, 0.95), (True, 0.95)])
+def test_copy_preserves_the_check_on_the_preceding_click(monkeypatch, changed, score):
+    """A successful copy does not say whether the click opened the board."""
+    as_brain_host(monkeypatch, "macos")
+    lines = ["click 10 10", "copy 10 20 50 40", 'done "opened and copied the board"']
+    planner(monkeypatch, [lines], [])
+    monkeypatch.setattr("freefall.server.session.get_decider", lambda *_: FakeDecider({"risk": 0, "step_done": score}))
+    sent = []
+
+    async def run():
+        async with client("background", platform="macos") as (_, s):
+
+            async def request(key, kind, timeout, *, cmds):
+                sent.append(cmds[0]["line"])
+                if changed and len(sent) == 2:
+                    # Captured after the click (1) and before the copy acknowledgement (2).
+                    s.media(frame(18, color="black"))
+                    s.ring.newest().meta.update(client_ts=1.75, captured=1.5, meta_received=True)
+                return {"ok": True, "at": len(sent)}
+
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 3
+            s.cfg.app_response_timeout_s = 0.01
+            monkeypatch.setattr(s, "request", request)
+            return await s.brain(planning=True).run("open and copy the board")
+
+    result = asyncio.run(run())
+    assert sent == lines  # never repeat the click or overwrite the clipboard on a retry
+    if changed:
+        assert result.status == "done"
+    else:
+        assert result.status == "unverified" and "copied" in result.error
 
 
 def test_copy_grammar():

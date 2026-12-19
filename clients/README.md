@@ -42,6 +42,11 @@ does not tell you which actions already ran. Check before repeating a task.
 
 ## Linux client
 
+In Background mode the client marks fields without the AT-SPI EditableText
+interface with (no type #N). A planner cannot type through that reference.
+The client does not fall back to global keystrokes. Other supported operations
+on the field, such as pressing or focusing it, remain available.
+
 ```
 seeddive-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
                [--max-width N] [--stay SECONDS]
