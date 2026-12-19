@@ -57,7 +57,7 @@ enum OverlayDemo {
         let mainH = CGDisplayBounds(CGMainDisplayID()).height
         let top = mainH - stageRect.maxY
         func q(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: stageRect.minX + x, y: top + y) }
-        let field = q(130, 152), button = q(316, 152), rest = q(380, 250)
+        let field = q(130, 152), button = q(355, 152), rest = q(380, 250)
         m.fly(to: rest)
 
         let state = args.options["state"] ?? "all"
@@ -70,38 +70,38 @@ enum OverlayDemo {
 
         switch state {
         case "listening":
-            at(0.6) { m.setLabel("Listening"); m.transcript("search for Je") }
+            at(0.6) { m.setLabel("Listening"); m.transcript(tr("查找林小", "search for Je")) }
         case "thinking":
-            at(0.6) { m.setLabel("Thinking"); m.say("search for Jev") }
+            at(0.6) { m.setLabel("Thinking"); m.say(tr("查找林小满", "search for Jev")) }
         case "working":
-            at(0.4) { m.setLabel("Working", detail: "Typing in Search"); m.fly(to: field) }
-            at(1.6) { card.query = "Jev"; m.fly(to: button) }
+            at(0.4) { m.setLabel("Working", detail: tr("输入联系人姓名", "Typing in Search")); m.fly(to: field) }
+            at(1.6) { card.query = tr("林小满", "Jev"); m.fly(to: button) }
             at(2.3) { m.fly(to: field) }
             at(3.0) { m.fly(to: button) }
         case "waiting":
-            at(0.2) { m.fly(to: button); card.query = "Jev" }
-            at(1.4) { m.requestConfirm(id: "demo", summary: "Press Search", countdown: 30) }
+            at(0.2) { m.fly(to: button); card.query = tr("林小满", "Jev") }
+            at(1.4) { m.requestConfirm(id: "demo", summary: tr("点击搜索", "Press Search"), countdown: 30) }
         case "paused":
             at(0.6) { m.setLabel("Paused") }
         case "error":
-            at(0.6) { m.showError("Can't find Search") }
+            at(0.6) { m.showError(tr("未找到搜索按钮", "Can't find Search")) }
         case "done":
-            at(0.2) { m.fly(to: button); card.query = "Jev" }
-            at(1.3) { card.result = "Results for Jev"; m.set(state: .done); m.say("Found Jev. One result.") }
+            at(0.2) { m.fly(to: button); card.query = tr("林小满", "Jev") }
+            at(1.3) { card.result = tr("搜索结果：林小满", "Results for Jev"); m.set(state: .done); m.say(tr("找到一位联系人，林小满。", "Found Jev. One result.")) }
         default:  // the whole sequence
-            at(0.3) { m.setLabel("Listening"); m.transcript("search for Jev") }
+            at(0.3) { m.setLabel("Listening"); m.transcript(tr("查找林小满", "search for Jev")) }
             at(2.0) { m.setLabel("Thinking") }
-            at(3.0) { m.setLabel("Working", detail: "Typing in Search"); m.fly(to: field) }
-            at(4.4) { card.query = "Jev"; m.fly(to: button) }
-            at(5.6) { m.requestConfirm(id: "demo", summary: "Press Search", countdown: 3) }
+            at(3.0) { m.setLabel("Working", detail: tr("输入联系人姓名", "Typing in Search")); m.fly(to: field) }
+            at(4.4) { card.query = tr("林小满", "Jev"); m.fly(to: button) }
+            at(5.6) { m.requestConfirm(id: "demo", summary: tr("点击搜索", "Press Search"), countdown: 3) }
             m.onConfirm = { _, ok in
                 if ok {
-                    card.result = "Results for Jev"
+                    card.result = tr("搜索结果：林小满", "Results for Jev")
                     m.set(state: .done)
-                    m.say("Found Jev. One result.")
+                    m.say(tr("找到一位联系人，林小满。", "Found Jev. One result."))
                 }
             }
-            at(9.5) { m.answerConfirm(true) }
+            at(9.5) { m.answerConfirm(false) }
         }
         finish(after: seconds)
         app.run()

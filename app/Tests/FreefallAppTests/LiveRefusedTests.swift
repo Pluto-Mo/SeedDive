@@ -54,8 +54,8 @@ import Testing
 
     @Test func onboardingSaysASpeechModelKeepsLiveOff() {
         let state = onboardingState()
-        #expect(!OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains("Live"))
+        #expect(!OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains(tr("连续语音", "Live")))
         state.speechModel = "whisper:small"
-        #expect(OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains("Live mode stays off"))
+        #expect(OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains(tr("连续语音关闭", "Live mode stays off")))
     }
 }

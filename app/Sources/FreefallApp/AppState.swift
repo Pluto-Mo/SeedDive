@@ -262,6 +262,16 @@ final class AppState: ObservableObject {
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
     /// Who receives data right now (with the Live model while Live is on or asked for).
+    var recipientNames: String {
+        if !SeedLanguage.chinese { return Disclosure.list(shownRecipients) }
+        return shownRecipients.map(Self.recipientLabel).joined(separator: "、")
+    }
+    static func recipientLabel(_ name: String) -> String {
+        guard SeedLanguage.chinese else { return name }
+        if name == "Volcengine Ark (Doubao)" { return "火山方舟（豆包）" }
+        if name == "Alibaba Cloud" { return "阿里云（千问）" }
+        return name
+    }
     var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
@@ -317,7 +327,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = tr("你好，我是 SeedDive。按住说话快捷键，告诉我你要做什么。", "Hi, I'm SeedDive. Hold the talk keys and tell me what to do.")
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -406,7 +416,7 @@ final class AppState: ObservableObject {
     var hideBar: () -> Void = {}
     var releaseCommandFocus: () -> Void = {}
     var barHidden = false
-    var arkPermissionNote: String? { disclosureAccepted ? nil : "请先确认画面和语音的数据去向。" }
+    var arkPermissionNote: String? { disclosureAccepted ? nil : tr("请先确认画面和语音的数据去向。", "Confirm who receives your screen and voice first.") }
     func retryArkAccess() { barDetail = ""; connect() }
     func minimizeBar() { stop(); barHidden = true; hideBar() }
     func revealBar() { barHidden = false; showBar() }
@@ -535,7 +545,7 @@ final class AppState: ObservableObject {
     private weak var doubaoAudioSession: ClientSession?
     private weak var talkSession: ClientSession?
     @Published private var audioWarningShowing = false
-    static let noAudioWarning = "No microphone audio"
+    static let noAudioWarning = tr("未收到麦克风音频", "No microphone audio")
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
     var brainSession: String?
@@ -722,7 +732,19 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        if SeedLanguage.chinese {
+            if shownRecipients.isEmpty {
+                return "SeedDive 仅在这台 Mac 上处理屏幕、语音和应用文字。"
+                    + (companion.memoryEnabled ? "最近任务和偏好保存在本机。" : "")
+            }
+            let services = recipientNames
+            let audio = voiceStaysLocal ? "语音留在本机，转写文字会随指令发送。"
+                : usesDoubaoLive ? "开启连续语音后，本机会在停顿时向火山方舟按句发送录音。"
+                : "使用云端语音时也会发送录音。"
+            return "SeedDive 会把所选画面、控件文字和指令发给\(services)。\(audio)"
+                + (companion.memoryEnabled ? "已开启记忆，近期任务和偏好摘要也会随请求发送。" : "")
+        }
+        return Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -751,14 +773,24 @@ final class AppState: ObservableObject {
     var menuBarAccessibilityLabel: String {
         // A reconnect can leave the mic open. Don't announce Listening during a stall.
         if status != .connected && audioWarningShowing { return "Freefall" }
-        let word = menuBarMicWarning ?? menuBarActivity.displayLabel.word
+        let label = menuBarActivity.displayLabel
+        let word = menuBarMicWarning ?? (label == .idle ? "" : label.localizedWord)
         let name = word.isEmpty ? "Freefall" : "Freefall, \(word)"
         return status == .connected ? "\(name). \(sendingText)" : name
     }
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        if SeedLanguage.chinese {
+            if needsTarget { return "请选择要共享的应用" }
+            let scope = captureMode == .screen ? "整个屏幕" : "仅共享「\(sharedApp ?? "")」"
+            let recipients = recipients(includeLive: live)
+            if recipients.isEmpty { return "\(scope)，仅在本机处理" }
+            let target = recipients.map(Self.recipientLabel).joined(separator: "、")
+            let when = menuBarActivity.isActive ? "正在发送给" : "请求时发送给"
+            return "\(scope)，\(when)\(target)" + (voiceStaysLocal ? "。语音留在本机" : "")
+        }
+        return Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
@@ -796,11 +828,21 @@ final class AppState: ObservableObject {
     /// Shown under the disclosure when it comes back: the companies added
     /// since the user last agreed (nil on the first run).
     var disclosureNewLine: String? {
-        consent.accepted == nil ? nil : Disclosure.newRecipientsLine(consent.unaccepted(shownRecipients))
+        guard consent.accepted != nil else { return nil }
+        let new = consent.unaccepted(shownRecipients)
+        if SeedLanguage.chinese && !new.isEmpty { return "本次新增接收方为" + new.map(Self.recipientLabel).joined(separator: "、") }
+        return Disclosure.newRecipientsLine(new)
     }
 
     var menuBarTitle: String {
-        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        if SeedLanguage.chinese {
+            if needsTarget { return "未选择共享应用" }
+            let scope = captureMode == .screen ? "屏幕" : (sharedApp ?? "")
+            let to = recipients(includeLive: live).map(Self.recipientLabel).joined(separator: "、")
+            if to.isEmpty { return "仅限本机" }
+            return menuBarActivity.isActive ? "\(scope) → \(to)" : "请求时发送给\(to)"
+        }
+        return Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
                                 active: menuBarActivity.isActive)
     }
 
@@ -1188,7 +1230,7 @@ final class AppState: ObservableObject {
                 self.audioWatchLock.unlock()
             }
             if l.on && l.provider == LiveProviders.doubao {
-                self.liveDetail = "Doubao · speak, then pause"
+                self.liveDetail = tr("豆包 Seed 正在按句听写", "Doubao · speak, then pause")
             } else {
                 self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             }
@@ -1574,8 +1616,8 @@ final class AppState: ObservableObject {
 
     var liveAudioNote: String {
         usesDoubaoLive
-            ? "Doubao Live would send a voice clip to Volcengine Ark after you pause."
-            : "Live would stream your voice to its model."
+            ? tr("豆包连续语音会在停顿后向火山方舟发送录音片段。", "Doubao Live would send a voice clip to Volcengine Ark after you pause.")
+            : tr("连续语音会向模型实时传输音频。", "Live would stream your voice to its model.")
     }
 
     /// Check the connected brain too. It may use a different Ark endpoint
@@ -1583,12 +1625,27 @@ final class AppState: ObservableObject {
     var doubaoLiveRefusal: CompanionNotice? {
         guard usesDoubaoLive else { return nil }
         if status == .connected, let reportedPlanner, reportedPlanner != LiveProviders.doubao {
-            return CompanionNotice(short: "Doubao Live is off",
-                                   full: "The connected brain uses a different model. Doubao Live needs Seed 2.2 Turbo for both planning and voice. Check provider in config.toml or FREEFALL_PROVIDER.")
+            return CompanionNotice(short: tr("豆包连续语音已关闭", "Doubao Live is off"),
+                                   full: tr("服务当前使用了其他模型。豆包连续语音要求规划和语音都用 Seed 2.2 Turbo。请检查 config.toml 或 FREEFALL_PROVIDER。",
+                                            "The connected service uses another model. Doubao Live needs Seed 2.2 Turbo for both planning and voice. Check config.toml or FREEFALL_PROVIDER."))
         }
         guard voiceKeptLocal || voiceStaysLocal else { return nil }
         let short: String
         let action: String
+        if SeedLanguage.chinese {
+            if voiceKeptLocal {
+                let modelName = LocalSpeechModel.named(speechModel)?.name ?? "本机转写"
+                short = "\(modelName) 已启用，连续语音关闭"
+                var changes: [String] = []
+                if !speechModel.isEmpty { changes.append("把转写模型改为云端") }
+                if voiceLocal { changes.append("关闭本机 Whisper 服务") }
+                action = "若要使用连续语音，请在语音设置中\(changes.joined(separator: "，并"))。"
+            } else {
+                short = "服务仅允许本机转写，连续语音关闭"
+                action = "若要使用连续语音，请通过 --stt 或 config.toml 启用云端转写。"
+            }
+            return CompanionNotice(short: short, full: action + liveAudioNote)
+        }
         if voiceKeptLocal {
             let name = LocalSpeechModel.named(speechModel)?.name
             short = name.map { "\($0) keeps Live off" } ?? "Voice stays on this Mac. Live is off"

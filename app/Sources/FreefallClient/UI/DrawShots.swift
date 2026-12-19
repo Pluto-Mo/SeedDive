@@ -23,29 +23,49 @@ struct FixtureWindow: View {
                     Spacer()
                 }
                 .padding(.leading, 12)
-                Text("FixtureApp").font(.system(size: 13, weight: .semibold)).foregroundStyle(dark ? Color(white: 0.85) : Color(white: 0.25))
+                Text("SeedDive  ·  FixtureApp").font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink)
             }
             .frame(width: 420, height: 28)
-            .background(dark ? Color(white: 0.2) : Color(white: 0.93))
+            .background(Theme.Palette.surfaceSunken)
             if let image {
                 Image(decorative: image, scale: scale).resizable().frame(width: 420, height: 340)
             } else {
-                Rectangle().fill(dark ? Color(white: 0.15) : .white).frame(width: 420, height: 340)
+                Rectangle().fill(Theme.Palette.surface).frame(width: 420, height: 340)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.18), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 10)
+        .shadow(color: Theme.Palette.shadow, radius: 24, y: 13)
     }
 }
 
 public enum DrawShots {
     @MainActor
     public static func render<V: View>(_ view: V, size: CGSize, scale: CGFloat = 2) -> CGImage? {
-        let r = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        let r = ImageRenderer(content: view.frame(width: size.width, height: size.height).environment(\.offlineDrawing, true))
         r.scale = scale
         r.isOpaque = false
         return r.cgImage
+    }
+
+    /// Render the actual scrollable card in an NSHostingView for comparison
+    /// with the portable first-viewport rendering above.
+    @MainActor public static func answer(_ text: String) -> some View {
+        AnswerCard(text: text, icon: nil, accent: Theme.Palette.accent).padding(24)
+            .background(Theme.Palette.tint)
+    }
+
+    @MainActor public static func decision(_ point: CGPoint, hidden: Bool) -> some View {
+        let model = BuddyModel(initialPointer: point)
+        model.visible = !hidden
+        let now = BuddyModel.now
+        model.confirm = .init(id: "sample", summary: tr("将评审纪要发送给林小满？", "Send the review notes to Lin?"),
+                              total: 5, start: now - 1.1)
+        model.state = .waiting
+        model.advance(pointer: point, now: now)
+        let screen = CGRect(x: 0, y: 0, width: 640, height: 260)
+        return OverlayRootView(model: model, origin: .zero, size: screen.size, displays: [screen])
+            .background(Theme.Gradient.backdrop)
     }
 
     public static func writePNG(_ image: CGImage, to url: URL) throws {
@@ -96,9 +116,10 @@ public enum DrawShots {
             tip = c
         }
         let view = ZStack(alignment: .topLeading) {
-            LinearGradient(colors: s.dark ? [Color(white: 0.16), Theme.Palette.stratos] : [Color(red: 0.80, green: 0.86, blue: 0.95),
-                                                                                         Color(red: 0.97, green: 0.84, blue: 0.75)],
+            LinearGradient(colors: s.dark ? [Theme.Palette.midnight, Theme.Palette.tint] : [Theme.Palette.tint, Theme.Palette.surfaceSunken],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+            SeedOrbit().stroke(Theme.Palette.accent.opacity(0.07), lineWidth: 2)
+                .frame(width: 760, height: 760).rotationEffect(.degrees(-24)).offset(x: -135, y: -45).frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
             FixtureWindow(image: fixture, scale: scale, dark: s.dark)
                 .offset(x: windowOrigin.x, y: windowOrigin.y)
             DrawLayerContent(items: s.items, time: s.time, bounds: bounds, hover: s.hover,
@@ -107,10 +128,10 @@ public enum DrawShots {
                 Canvas { ctx, _ in
                     for (p, d, a) in trail {
                         ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)),
-                                 with: .color(Theme.Palette.canopy.opacity(a)))
+                                 with: .color(Theme.Palette.brand.opacity(a)))
                     }
                 }
-                BuddyView(state: .working, time: s.time)
+                GuidePointer(state: .working, time: s.time)
                     .position(x: tip.x - 3 + 14, y: tip.y - 3 + 14)
             }
         }

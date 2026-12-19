@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
+import FreefallCore
 
-/// Freefall design tokens. Every colour, font,
-/// radius, spring and timing used by the overlay and the app comes from here.
+/// Shared desktop tokens. Solid controls and text stay legible above any desktop.
 public enum Theme {
     /// Light/dark colour from two hex values (alpha optional).
     static func dynamic(_ light: UInt32, _ dark: UInt32, la: CGFloat = 1, da: CGFloat = 1) -> Color {
@@ -13,41 +13,48 @@ public enum Theme {
     }
 
     public enum Palette {
-        public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
-        public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
-        public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
-        public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
-        public static let hold = dynamic(0xF2A600, 0xFFBB2E)
-        public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
-        public static let cutaway = dynamic(0xE3365A, 0xFF5577)
-        public static let landed = dynamic(0x1FA971, 0x38C98B)
-        public static let ink = dynamic(0x15171C, 0xF3F4F7)
-        public static let ink2 = dynamic(0x5A606C, 0xA4A9B5)
-        public static let ink3 = dynamic(0x8C919C, 0x6D7380)
-        public static let hairline = dynamic(0x15171C, 0xFFFFFF, la: 0.10, da: 0.09)
-        public static let hairlineStrong = dynamic(0x15171C, 0xFFFFFF, la: 0.16, da: 0.16)
-        public static let surface = dynamic(0xFFFFFF, 0x1D1F26)
-        public static let surfaceSunken = dynamic(0xF2F3F5, 0x15171C)
-        public static let materialTint = dynamic(0xFFFFFF, 0x1E2028, la: 0.72, da: 0.78)
-        public static let stratos = Color(nsColor: NSColor(hex: 0x0E1222))
+        public static let brand = dynamic(0x2253E5, 0x3152E7)
+        public static let accent = dynamic(0x153EC6, 0x99BBFF)
+        public static let cyan = dynamic(0x149BDE, 0x48DAF5)
+        public static let indigo = dynamic(0x4934ED, 0x8072FF)
+        public static let sky = dynamic(0x3262EE, 0x8CB1FF)
+        public static let tint = dynamic(0xEAF1FF, 0x223254)
+        public static let hold = dynamic(0x945700, 0xFFC56D)
+        public static let holdDeep = dynamic(0x7D4400, 0xF6BC58)
+        public static let danger = dynamic(0xB62D40, 0xFF8D9C)
+        public static let success = dynamic(0x007C67, 0x4ADFC6)
+        public static let ink = dynamic(0x182139, 0xF3F6FF)
+        public static let ink2 = dynamic(0x485977, 0xB7C5E0)
+        public static let ink3 = dynamic(0x60708A, 0x9EAECC)
+        public static let hairline = dynamic(0xDCE4F2, 0x324360)
+        public static let hairlineStrong = dynamic(0xBBCBE8, 0x495E83)
+        public static let surface = dynamic(0xFFFFFF, 0x161E31)
+        public static let surfaceSunken = dynamic(0xF5F8FF, 0x101729)
+        public static let materialTint = dynamic(0xFFFFFF, 0x161E31, la: 0.94, da: 0.94)
+        public static let midnight = Color(nsColor: NSColor(hex: 0x101729))
+        public static let shadow = dynamic(0x193B81, 0x030818, la: 0.13, da: 0.48)
+        public static let quiet = dynamic(0xF0F4FC, 0x202C45)
+        public static let positive = dynamic(0xE5FAF4, 0x123836)
+        public static let warning = dynamic(0xFFF5E2, 0x362D23)
+        public static let negative = dynamic(0xFFF1F3, 0x422331)
+        public static let primaryFill = LinearGradient(colors: [brand, dynamic(0x3744DC, 0x4A43D6)],
+                                                       startPoint: .leading, endPoint: .trailing)
     }
 
     public enum Gradient {
         public static func colors(for s: BuddyState) -> [Color] {
             switch s {
-            case .waiting, .paused: return [Palette.hold.opacity(0.85), Palette.hold, Palette.holdDeep]
-            case .error: return [Palette.cutaway.opacity(0.85), Palette.cutaway, Palette.cutaway]
-            default: return [Palette.canopyHi, Palette.canopy, Palette.canopyDeep]
+            case .waiting, .paused: return [Color(nsColor: NSColor(hex: 0xE89719)), Color(nsColor: NSColor(hex: 0xAA5700))]
+            case .error: return [Color(nsColor: NSColor(hex: 0xFB6373)), Color(nsColor: NSColor(hex: 0xB71D3B))]
+            case .done, .listening: return [Color(nsColor: NSColor(hex: 0x13BEB2)), Color(nsColor: NSColor(hex: 0x00746D))]
+            default: return [Palette.cyan, Palette.brand, Palette.indigo]
             }
         }
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        /// Altitude: high (cool) to horizon (warm), for onboarding art.
-        public static let altitude = LinearGradient(
-            colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
-            startPoint: .top, endPoint: .bottom)
+        public static let backdrop = LinearGradient(colors: [Palette.surfaceSunken, Palette.tint],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     public enum Typography {
@@ -64,29 +71,29 @@ public enum Theme {
     }
 
     public enum Radius {
-        public static let bubble: CGFloat = 14, popover: CGFloat = 14, window: CGFloat = 12, card: CGFloat = 10
-        public static let field: CGFloat = 8, button: CGFloat = 7, segment: CGFloat = 7, keycap: CGFloat = 8
+        public static let bubble: CGFloat = 13, popover: CGFloat = 20, window: CGFloat = 16, card: CGFloat = 14
+        public static let field: CGFloat = 12, button: CGFloat = 9, segment: CGFloat = 8, keycap: CGFloat = 6
     }
 
     public enum Space {
         public static let s4: CGFloat = 4, s6: CGFloat = 6, s8: CGFloat = 8, s12: CGFloat = 12
         public static let s16: CGFloat = 16, s20: CGFloat = 20, s24: CGFloat = 24, s32: CGFloat = 32
-        public static let popoverPadding: CGFloat = 14
+        public static let popoverPadding: CGFloat = 18
     }
 
     public enum Motion {
         public static var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         static func spring(_ r: Double, _ d: Double) -> Animation {
-            reduce ? .easeOut(duration: 0.2) : .spring(response: r, dampingFraction: d)
+            reduce ? .linear(duration: 0) : .spring(response: r, dampingFraction: d)
         }
-        public static var snappy: Animation { spring(0.28, 0.82) }
-        public static var buddy: Animation { spring(0.42, 0.72) }
-        public static var soft: Animation { spring(0.55, 0.90) }
-        public static var pop: Animation { spring(0.32, 0.60) }
+        public static var snappy: Animation { spring(0.22, 0.94) }
+        public static var buddy: Animation { spring(0.30, 0.90) }
+        public static var soft: Animation { spring(0.38, 0.94) }
+        public static var pop: Animation { spring(0.26, 0.82) }
     }
 
     public enum Duration {
-        public static let micro = 0.12, fast = 0.18, base = 0.24, slow = 0.40
+        public static let micro = 0.10, fast = 0.16, base = 0.22, slow = 0.34
     }
 
     public enum Buddy {
@@ -116,7 +123,7 @@ public enum Theme {
     }
 }
 
-/// What the Drop shows. One mapping from protocol labels, in one place.
+/// Protocol states used by the pointer. One mapping from protocol labels, in one place.
 public enum BuddyState: String, CaseIterable, Sendable {
     case idle, listening, thinking, working, waiting, paused, error, done
 
@@ -144,12 +151,38 @@ public enum BuddyState: String, CaseIterable, Sendable {
         }
     }
 
+    public var localizedWord: String {
+        switch self {
+        case .idle: return tr("已就绪", "Ready")
+        case .listening: return tr("正在听", word)
+        case .thinking: return tr("理解中", word)
+        case .working: return tr("执行中", word)
+        case .waiting: return tr("等待确认", word)
+        case .paused: return tr("已暂停", word)
+        case .error: return tr("遇到问题", word)
+        case .done: return tr("已完成", word)
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .idle: return "circle"
+        case .listening: return "waveform"
+        case .thinking: return "ellipsis"
+        case .working: return "cursorarrow.click.2"
+        case .waiting: return "hand.raised"
+        case .paused: return "pause.fill"
+        case .error: return "exclamationmark"
+        case .done: return "checkmark"
+        }
+    }
+
     public var dot: Color {
         switch self {
         case .waiting, .paused: return Theme.Palette.hold
-        case .error: return Theme.Palette.cutaway
-        case .done: return Theme.Palette.landed
-        default: return Theme.Palette.canopy
+        case .error: return Theme.Palette.danger
+        case .done, .listening: return Theme.Palette.success
+        default: return Theme.Palette.accent
         }
     }
 }
@@ -162,7 +195,7 @@ extension NSColor {
 }
 
 /// Material that honours Reduce Transparency and Increase Contrast.
-public struct FloatingSurface<S: Shape>: ViewModifier {
+public struct LayeredPanel<S: Shape>: ViewModifier {
     let shape: S
     let material: Material
     public func body(content: Content) -> some View {
@@ -178,13 +211,13 @@ public struct FloatingSurface<S: Shape>: ViewModifier {
             }
             .overlay(shape.stroke(Theme.Accessibility.increaseContrast ? Theme.Palette.ink.opacity(0.35) : Theme.Palette.hairline,
                                   lineWidth: Theme.Accessibility.increaseContrast ? 1 : 0.5))
-            .shadow(color: .black.opacity(0.16), radius: 9, y: 6)
-            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
+            .shadow(color: Theme.Palette.shadow, radius: 14, y: 7)
+            .shadow(color: Theme.Palette.shadow.opacity(0.6), radius: 3, y: 1)
     }
 }
 
 extension View {
-    public func floatingSurface<S: Shape>(_ shape: S, material: Material = .ultraThinMaterial) -> some View {
-        modifier(FloatingSurface(shape: shape, material: material))
+    public func layeredPanel<S: Shape>(_ shape: S, material: Material = .ultraThinMaterial) -> some View {
+        modifier(LayeredPanel(shape: shape, material: material))
     }
 }

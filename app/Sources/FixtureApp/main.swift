@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FreefallClient
 
 // FixtureApp: a tiny, deterministic target for Freefall's input tests.
 // A search field, a Search button, a result label, and a Send button that asks
@@ -42,9 +43,9 @@ struct InlineMenu: NSViewRepresentable {
         override func accessibilityRole() -> NSAccessibility.Role? { .menu }
         override func accessibilityLabel() -> String? { "Actions" }
         override func draw(_ dirtyRect: NSRect) {
-            NSColor.windowBackgroundColor.setFill()
+            NSColor(Theme.Palette.surface).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-            NSColor.separatorColor.setStroke()
+            NSColor(Theme.Palette.hairlineStrong).setStroke()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6).stroke()
         }
     }
@@ -67,6 +68,8 @@ struct InlineMenu: NSViewRepresentable {
             let b = ItemButton(title: title, target: context.coordinator, action: #selector(Target.pick(_:)))
             b.isBordered = false
             b.alignment = .left
+            b.contentTintColor = NSColor(Theme.Palette.accent)
+            b.font = NSFont.systemFont(ofSize: 12, weight: .medium)
             b.setAccessibilityIdentifier(id)
             b.frame = NSRect(x: 8, y: 4 + 22 * (items.count - 1 - i), width: 104, height: 20)
             menu.addSubview(b)
@@ -77,40 +80,62 @@ struct InlineMenu: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
+/// Keep the AX names, roles and target positions stable for the client tests.
+struct FixtureAction: ButtonStyle {
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 12, weight: .medium))
+            .foregroundStyle(primary ? .white : Theme.Palette.ink)
+            .padding(.horizontal, 9).frame(minWidth: 49, minHeight: 23)
+            .background(primary ? Theme.Palette.brand : Theme.Palette.quiet, in: RoundedRectangle(cornerRadius: 7))
+            .opacity(configuration.isPressed ? 0.65 : 1)
+            .contentShape(Rectangle())
+    }
+}
+
 struct FixtureView: View {
     @ObservedObject var model: FixtureModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Fixture").font(.system(size: 20, weight: .semibold))
+            HStack(spacing: 8) {
+                SeedMark(size: 21)
+                Text("Fixture").font(.system(size: 18, weight: .semibold))
+                Spacer()
+                Text("SeedDive").font(.custom("AvenirNext-DemiBold", size: 13)).foregroundStyle(Theme.Palette.accent)
+            }.frame(height: 24)
             HStack(spacing: 8) {
                 TextField("Search", text: $model.query)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain).font(.system(size: 13))
+                    .padding(.horizontal, 9).frame(width: 306, height: 23)
+                    .background(Theme.Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.Palette.hairlineStrong, lineWidth: 0.8))
                     .accessibilityIdentifier("search-field")
                     .onSubmit { model.search() }
                 Button("Search") { model.search() }
+                    .buttonStyle(FixtureAction(primary: true)).frame(width: 66)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("search-button")
             }
             Text(model.result)
-                .font(.system(size: 14, design: .monospaced))
+                .font(.system(size: 14, weight: .medium)).frame(height: 18)
                 .accessibilityIdentifier("result-label")
             // Search results: a list to point at ("open the second result").
             ForEach(Array(model.results.enumerated()), id: \.offset) { i, r in
                 Button(r) { model.opened = "Opened \(r)" }
-                    .buttonStyle(.link)
+                    .buttonStyle(.link).font(.system(size: 13, weight: .medium)).frame(height: 17)
                     .accessibilityIdentifier("result-\(i + 1)")
             }
             Text(model.opened)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.Palette.ink2)
                 .accessibilityIdentifier("opened-label")
             Divider()
             HStack(spacing: 8) {
                 Button("Send") { model.confirming = true }
                     .accessibilityIdentifier("send-button")
                 Text(model.sendState)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Palette.ink2)
                     .accessibilityIdentifier("send-state")
                 Spacer(minLength: 0)
                 // Same name as the popover's button: the table must rank the
@@ -141,8 +166,8 @@ struct FixtureView: View {
                             SecureField("Passcode", text: $model.passcode)
                                 .accessibilityIdentifier("popover-passcode")
                         }
-                        .padding(12)
-                        .frame(width: 180)
+                        .padding(14)
+                        .frame(width: 200).background(Theme.Palette.surfaceSunken)
                     }
             }
             if model.confirming {
@@ -162,6 +187,10 @@ struct FixtureView: View {
         }
         .padding(20)
         .frame(width: 420, height: 340, alignment: .topLeading)
+        .foregroundStyle(Theme.Palette.ink)
+        .background(Theme.Palette.surface)
+        .buttonStyle(FixtureAction())
+        .tint(Theme.Palette.accent)
     }
 }
 

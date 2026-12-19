@@ -1,51 +1,47 @@
 import AppKit
+import FreefallCore
 import SwiftUI
 
-/// A self-contained backdrop for overlay demos and screenshots: an Altitude
-/// sky with a small search card, so captures never include the user's own
-/// windows. Used by `freefall-client overlay-demo` and the app's onboarding preview.
+private typealias Paint = Theme.Palette
+private typealias TypeScale = Theme.Typography
+
+/// Deterministic demo coordinates are shared with OverlayDemo. A 600 × 360
+/// stage places the field and the search button at y=152, in Quartz points.
 public struct DemoStageView: View {
     @ObservedObject var card: DemoCard
     public init(card: DemoCard) { self.card = card }
 
     public var body: some View {
         ZStack {
-            Theme.Gradient.altitude
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    Circle().fill(Color(nsColor: NSColor(hex: 0xFF5F57))).frame(width: 11, height: 11)
-                    Circle().fill(Color(nsColor: NSColor(hex: 0xFEBC2E))).frame(width: 11, height: 11)
-                    Circle().fill(Color(nsColor: NSColor(hex: 0x28C840))).frame(width: 11, height: 11)
+            Theme.Gradient.backdrop
+            SeedOrbit().stroke(Paint.accent.opacity(0.07), lineWidth: 1).rotationEffect(.degrees(-25))
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    SeedMark(size: 24)
+                    Text(tr("通讯录", "Contacts")).font(.system(size: 17, weight: .semibold))
                     Spacer()
-                }
-                Text("Directory").font(Theme.Typography.title).foregroundStyle(Color(nsColor: NSColor(hex: 0x15171C)))
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.gray)
-                        Text(card.query.isEmpty ? "Search" : card.query)
-                            .font(Theme.Typography.body)
-                            .foregroundStyle(card.query.isEmpty ? Color.gray : Color(nsColor: NSColor(hex: 0x15171C)))
+                    Text(tr("本机演示", "Local demo")).font(TypeScale.caption).foregroundStyle(Paint.accent)
+                        .padding(.horizontal, 9).frame(height: 23).background(Paint.tint, in: Capsule())
+                }.frame(height: 28)
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").font(TypeScale.body).foregroundStyle(Paint.ink2)
+                        Text(card.query.isEmpty ? tr("查找联系人", "Find a contact") : card.query)
+                            .font(TypeScale.body).foregroundStyle(card.query.isEmpty ? Paint.ink2 : Paint.ink)
                         Spacer()
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(width: 220, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(.white))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(card.query.isEmpty ? Color.black.opacity(0.12) : Color.black.opacity(0.35), lineWidth: card.query.isEmpty ? 0.5 : 1.5))
-                    Text("Search").font(Theme.Typography.headline).foregroundStyle(Color(nsColor: NSColor(hex: 0x15171C)))
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xF2F3F5))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.black.opacity(0.12), lineWidth: 0.5))
+                    }.padding(.horizontal, 11)
+                        .frame(width: 219, height: 36).background(Paint.surfaceSunken, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(card.query.isEmpty ? Paint.hairline : Paint.accent, lineWidth: 1))
+                    Text(tr("搜索", "Search")).font(TypeScale.headline).foregroundStyle(.white)
+                        .frame(width: 79, height: 36).background(Paint.brand, in: RoundedRectangle(cornerRadius: 9))
                 }
-                Text(card.result).font(Theme.Typography.mono).foregroundStyle(Color(nsColor: NSColor(hex: 0x5A606C)))
-                Spacer()
+                Rectangle().fill(Paint.hairline).frame(height: 1)
+                Label(card.result, systemImage: "person.crop.circle").font(TypeScale.body).foregroundStyle(Paint.ink2)
+                Spacer(minLength: 0)
             }
-            .padding(16)
-            .frame(width: 360, height: 190)
-            .background(
-                RoundedRectangle(cornerRadius: 12).fill(.white)
-                    .shadow(color: Color(white: 0, opacity: 0.18), radius: 20, y: 12)
-            )
-            .environment(\.colorScheme, .light)
+            .padding(20).frame(width: 348, height: 180, alignment: .topLeading)
+            .foregroundStyle(Paint.ink)
+            .layeredPanel(RoundedRectangle(cornerRadius: 19, style: .continuous))
             .offset(x: -60, y: -20)
         }
     }
@@ -53,58 +49,35 @@ public struct DemoStageView: View {
 
 public final class DemoCard: ObservableObject {
     @Published public var query = ""
-    @Published public var result = "No search yet"
+    @Published public var result = tr("还没有搜索记录", "No search yet")
     public init() {}
 }
 
-/// Every buddy state side by side, with its pill, like the design strip.
+/// All eight states share the actual runtime glyphs and accessible labels.
 public struct BuddySheetView: View {
     public init() {}
-    let states: [(BuddyState, String, String)] = [
-        (.idle, "Idle", "Follows your cursor"),
-        (.listening, "Listening", "Rings follow your voice"),
-        (.thinking, "Thinking", "A light shimmer"),
-        (.working, "Working", "Flies, leaves a trail"),
-        (.paused, "Paused", "Amber and still"),
-        (.error, "Can't find Search", "One shake, plain words"),
-        (.done, "Done", "Landed, verified"),
-    ]
-
     public var body: some View {
-        TimelineView(.animation) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 12) {
-                ForEach(states, id: \.0) { s in
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Theme.Palette.surfaceSunken
-                            VStack(spacing: 14) {
-                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
-                                    .scaleEffect(1.6)
-                                    .frame(width: 48, height: 48)
-                                if s.0 != .idle {
-                                    LabelPill(state: s.0, text: s.1, time: t, onStop: {})
-                                } else {
-                                    Color.clear.frame(height: 26)
-                                }
-                            }
-                        }
-                        .frame(height: 120)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.0 == .error ? "Error" : s.1).font(Theme.Typography.headline).foregroundStyle(Theme.Palette.ink)
-                            Text(s.2).font(Theme.Typography.callout).foregroundStyle(Theme.Palette.ink2)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
-                        .padding(10)
-                    }
-                    .frame(width: 150)
-                    .background(Theme.Palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.Palette.hairline, lineWidth: 0.5))
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: Theme.Motion.reduce)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 12) {
+                    SeedWordmark(size: 18)
+                    Text(tr("桌面指示器", "Desktop pointer")).font(TypeScale.callout).foregroundStyle(Paint.ink2)
                 }
-            }
-            .padding(16)
-            .background(Theme.Palette.surfaceSunken)
+                ForEach([0, 4], id: \.self) { offset in
+                    HStack(spacing: 15) {
+                        ForEach(Array(BuddyState.allCases.dropFirst(offset).prefix(4)), id: \.self) { state in
+                            VStack(spacing: 19) {
+                                GuidePointer(state: state, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
+                                    .scaleEffect(1.45).frame(width: 45, height: 45)
+                                ActivityBadge(state: state, text: state.localizedWord, time: t, onStop: {})
+                            }
+                            .frame(width: 165, height: 139).background(Paint.surface, in: RoundedRectangle(cornerRadius: 15))
+                            .overlay(RoundedRectangle(cornerRadius: 15).stroke(Paint.hairline, lineWidth: 0.8))
+                        }
+                    }
+                }
+            }.padding(24).background(Theme.Gradient.backdrop)
         }
     }
 }

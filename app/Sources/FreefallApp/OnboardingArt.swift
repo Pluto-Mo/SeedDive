@@ -3,228 +3,237 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Decorative art for the onboarding sky band.
-// All of it is hidden from VoiceOver; every fact it shows is also in text.
-
-private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
-private let paperInk = Color(nsColor: NSColor(hex: 0x15171C))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x50555F))
-private let paperLine = Color(nsColor: NSColor(hex: 0xD5D8DE))
-private let orange = Color(nsColor: NSColor(hex: 0xC93C12))
-
-/// White chip on the sky, with an optional selected ring and check.
-private struct SkyChip: View {
-    let text: String
-    var icon: String?
-    var on = false
-    var body: some View {
-        HStack(spacing: 6) {
-            if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
-            Text(text).font(.system(size: 13, weight: .semibold))
-            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(orange) }
-        }
-        .foregroundStyle(paperInk)
-        .padding(.horizontal, 13).frame(height: 32)
-        .background(Capsule().fill(paper.opacity(on ? 1 : 0.88)))
-        .overlay(Capsule().stroke(on ? orange : Color.clear, lineWidth: 2))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-        .fixedSize()
-    }
+/// One pre-rendered scene for the whole onboarding flow. This never starts a
+/// renderer on the user's Mac. Developer previews can use the vector version.
+enum SeedArtwork {
+    static let orbit: NSImage? = {
+        let packaged = Bundle.main.resourceURL?.appendingPathComponent("SeedDive/Orbit.png")
+        if let packaged, let image = NSImage(contentsOf: packaged) { return image }
+        #if DEBUG
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Resources/SeedDive/Orbit.png")
+        return NSImage(contentsOf: source)
+        #else
+        return nil
+        #endif
+    }()
 }
 
-/// A small app window on the sky.
-private struct MiniWindow<Content: View>: View {
-    var width: CGFloat
-    var height: CGFloat
-    @ViewBuilder var content: Content
+struct OrbitArtwork: View {
+    let size: CGFloat
+    @Environment(\.colorScheme) var scheme
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
-                    Circle().fill(Color(nsColor: NSColor(hex: $0))).frame(width: 8, height: 8)
-                }
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Ellipse().stroke(P.accent.opacity(0.18 - Double(i) * 0.042), lineWidth: 0.75)
+                    .frame(width: size * (1.1 + 0.29 * CGFloat(i)), height: size * (0.66 + CGFloat(i) * 0.245))
+                    .rotationEffect(.degrees(-29))
             }
-            .padding(.leading, 10).padding(.top, 9)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Circle().fill(P.accent).frame(width: 5, height: 5).offset(x: -size * 0.46, y: -size * 0.17)
+            Circle().fill(P.cyan).frame(width: 7, height: 7).offset(x: size * 0.42, y: size * 0.19)
+            if let image = SeedArtwork.orbit {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                    .frame(width: size, height: size)
+                    .shadow(color: P.brand.opacity(scheme == .dark ? 0.50 : 0.24), radius: size * 0.10, y: size * 0.08)
+            } else {
+                SeedMark(size: size * 0.9)
+            }
+        }.frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+struct ScopeChip: View {
+    var icon: String
+    var label: String
+    var body: some View {
+        Label(label, systemImage: icon).font(T.label).foregroundStyle(P.ink)
+            .lineLimit(2).padding(.horizontal, 11).padding(.vertical, 7)
+            .background(P.surface, in: RoundedRectangle(cornerRadius: 9))
+            .shadow(color: P.shadow, radius: 7, y: 3)
+    }
+}
+
+struct PreviewSurface<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder _ content: () -> Content) { self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(P.hairlineStrong).frame(width: 5, height: 5) }
+                Spacer()
+                RoundedRectangle(cornerRadius: 2).fill(P.hairline).frame(width: 35, height: 4)
+            }.accessibilityHidden(true)
+            content
         }
-        .frame(width: width, height: height)
-        .background(RoundedRectangle(cornerRadius: 10).fill(paper))
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 8)
+        .padding(13).seedSurface(radius: 15).shadow(color: P.shadow, radius: 20, y: 10)
     }
 }
 
-private func lines(_ widths: [CGFloat]) -> some View {
-    VStack(alignment: .leading, spacing: 7) {
-        ForEach(widths.indices, id: \.self) { i in Capsule().fill(Color.black.opacity(0.10)).frame(width: widths[i], height: 5) }
-    }
-}
-
-struct ShareArt: View {
+struct ScopeIllustration: View {
     let recipients: [String]
     let privateApp: String?
     var body: some View {
-        HStack(spacing: 22) {
-            ZStack {
-                if privateApp != nil {
-                    // Every other window is blacked out before anything is sent.
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
-                        .frame(width: 150, height: 96).offset(x: -46, y: -18)
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
-                        .frame(width: 120, height: 80).offset(x: 62, y: 26)
-                }
-                MiniWindow(width: 190, height: 112) {
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.06)).frame(width: 56, height: 72)
-                        lines([96, 80, 104, 60])
-                    }
-                    .padding(10)
-                }
-                Text(privateApp.map { "Only \($0)" } ?? "Your screen")
-                    .font(.system(size: 12, weight: .bold)).foregroundStyle(paperInk)
-                    .padding(.horizontal, 9).frame(height: 22)
-                    .background(Capsule().fill(paper)).overlay(Capsule().stroke(paperLine))
-                    .offset(y: 64)
-            }
-            HStack(spacing: 6) {
-                ForEach(0..<5) { _ in Circle().fill(Color.white.opacity(0.9)).frame(width: 5, height: 5) }
-                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 12)).foregroundStyle(.white)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                if recipients.isEmpty {
-                    SkyChip(text: "This Mac only", icon: "desktopcomputer", on: true)
-                } else {
-                    ForEach(recipients.prefix(3), id: \.self) { SkyChip(text: $0, icon: "building.2.fill") }
+        VStack(spacing: 10) {
+            PreviewSurface {
+                HStack(alignment: .top, spacing: 9) {
+                    RoundedRectangle(cornerRadius: 6).fill(P.tint).frame(width: 32, height: 60)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach([80, 104, 62, 95], id: \.self) { w in
+                            Capsule().fill(P.hairline).frame(width: CGFloat(w), height: 5)
+                        }
+                    }.padding(.top, 4)
                 }
             }
+            .frame(width: 183)
+            .overlay(alignment: .bottomTrailing) {
+                ScopeChip(icon: privateApp == nil ? "display" : "macwindow",
+                          label: privateApp ?? tr("整个屏幕", "Entire screen")).offset(x: 12, y: 9)
+            }
+            Image(systemName: "arrow.down").font(T.title).foregroundStyle(P.accent).padding(.top, 12)
+            ScopeChip(icon: recipients.isEmpty ? "desktopcomputer" : "network",
+                      label: recipients.isEmpty ? tr("仅限本机", "This Mac") : recipients.joined(separator: " / "))
         }
-        .environment(\.colorScheme, .light)
+        .padding(.horizontal, 18)
     }
 }
 
-struct PermissionsArt: View {
+struct PermissionIllustration: View {
     let granted: [Bool]
     var body: some View {
-        HStack(spacing: 26) {
-            tile("hand.tap.fill", "Act", granted[0])
-            tile("rectangle.dashed.badge.record", "See", granted[1])
-            tile("mic.fill", "Hear", granted[2])
-        }
-        .environment(\.colorScheme, .light)
-    }
-
-    func tile(_ icon: String, _ word: String, _ on: Bool) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 30, weight: .semibold)).foregroundStyle(paperInk)
-                .frame(width: 78, height: 78)
-                .background(RoundedRectangle(cornerRadius: 20).fill(paper))
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle.dashed")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x137A50)) : paperInk2)
-                        .background(Circle().fill(paper))
-                        .offset(x: 7, y: -7)
-                }
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
-            Text(word).font(.system(size: 13, weight: .bold)).foregroundStyle(paperInk)
-                .padding(.horizontal, 9).frame(height: 22).background(Capsule().fill(paper.opacity(0.9)))
+        ZStack {
+            ForEach(0..<3, id: \.self) { i in
+                Circle().stroke(i < granted.filter({$0}).count ? P.success : P.accent.opacity(0.16),
+                                style: StrokeStyle(lineWidth: 1, dash: i == 2 ? [3,5] : []))
+                    .frame(width: CGFloat(122+i*40))
+            }
+            Image(systemName: "lock.shield.fill").font(.system(size: 57, weight: .medium))
+                .symbolRenderingMode(.hierarchical).foregroundStyle(P.accent)
+            ForEach(0..<3, id: \.self) { i in
+                let angle = Double(i) * .pi * 2/3 - .pi/2
+                Image(systemName: granted[i] ? "checkmark" : ["hand.tap", "display", "mic"][i])
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(granted[i] ? P.success : P.accent)
+                    .frame(width: 42, height: 42).background(P.surface, in: Circle())
+                    .shadow(color: P.shadow, radius: 9, y: 4)
+                    .offset(x: cos(angle)*88, y: sin(angle)*88)
+            }
         }
     }
 }
 
-/// The practice directory with the Drop doing the search (first try).
-struct PracticeStage: View {
+struct PracticeScene: View {
     let phase: GuidePhase
-
-    // Stage coordinates (720 x 168): the card's search field and button
-    // (header 14 + 17, gap 10, field 28 high).
-    static let card = CGRect(x: 150, y: 22, width: 380, height: 126)
-    static let field = CGPoint(x: 150 + 16 + 150, y: 22 + 14 + 17 + 10 + 14)
-    /// Near the button's right edge, so the Drop does not hide its label.
-    static let search = CGPoint(x: 150 + 16 + 230 + 8 + 66, y: 22 + 14 + 17 + 10 + 20)
-    static let rest = CGPoint(x: 610, y: 116)
-
-    var query: String { phase.rawValue >= GuidePhase.typing.rawValue ? "Jev" : "" }
-    var result: String { phase == .done ? "Results for Jev: Jev Lindqvist" : "No search yet" }
-
-    var target: CGPoint {
-        switch phase {
-        case .idle, .asked: return Self.rest
-        case .clickField, .typing: return Self.field
-        case .pressSearch, .done: return Self.search
+    var found: Bool { phase == .done }
+    var body: some View {
+        PreviewSurface {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(tr("通讯录", "Contacts"), systemImage: "person.2").font(T.headline).foregroundStyle(P.ink)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
+                    Text(phase.rawValue >= GuidePhase.typing.rawValue ? tr("林小满", "Jev") : tr("搜索联系人", "Search"))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Spacer()
+                    Image(systemName: "arrow.right").foregroundStyle(.white)
+                        .frame(width: 24, height: 24).background(P.brand, in: RoundedRectangle(cornerRadius: 7))
+                }.padding(5).background(P.quiet, in: RoundedRectangle(cornerRadius: 10))
+                HStack(spacing: 9) {
+                    Image(systemName: "person.fill").foregroundStyle(P.accent).frame(width: 28,height: 28).background(P.tint, in: Circle())
+                    if found { Text(tr("林小满", "Jev Lindqvist")).font(T.label).foregroundStyle(P.ink) }
+                    else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Capsule().fill(P.hairlineStrong).frame(width: 73, height: 5)
+                            Capsule().fill(P.hairline).frame(width: 105, height: 4)
+                        }
+                    }
+                    Spacer()
+                    if found { Image(systemName: "checkmark.circle.fill").foregroundStyle(P.success) }
+                }
+            }
+        }
+        .frame(width: 214)
+        .overlay(alignment: .topLeading) {
+            if phase != .idle {
+                GuidePointer(state: found ? .done : .working)
+                    .offset(x: found ? 136 : phase == .pressSearch ? 175 : 86,
+                            y: found ? 116 : phase == .asked ? 24 : 83)
+            }
         }
     }
+}
 
-    var buddy: BuddyState {
-        switch phase {
-        case .idle: return .idle
-        case .asked: return .thinking
-        case .clickField, .typing, .pressSearch: return .working
-        case .done: return .done
-        }
-    }
+struct SetupSidebar: View {
+    let step: OnboardingStep
+    let recipients: [String]
+    let grants: [Bool]
+    let privateApp: String?
+    let phase: GuidePhase
+    let progress: String
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 5) {
-                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
-                        Circle().fill(Color(nsColor: NSColor(hex: $0))).frame(width: 9, height: 9)
-                    }
-                    Text("Practice: Directory").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk).padding(.leading, 8)
-                }
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(paperInk2)
-                        Text(query.isEmpty ? "Search people" : query).font(.system(size: 13))
-                            .foregroundStyle(query.isEmpty ? paperInk2 : paperInk)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 9).frame(width: 230, height: 28)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(paper))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? orange : paperLine,
-                                                                      lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
-                    Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
-                        .frame(width: 76, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xEEF0F3))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
-                                                                          lineWidth: phase == .pressSearch ? 2 : 1))
-                }
-                HStack(spacing: 6) {
-                    if phase == .done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x137A50)))
-                    }
-                    Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
+        VStack(alignment: .leading, spacing: 0) {
+            SeedWordmark(size: 22).padding(.top, 48).padding(.leading, 29)
+            Spacer(minLength: 12)
+            Group {
+                switch step {
+                case .share: ScopeIllustration(recipients: recipients, privateApp: privateApp)
+                case .permissions: PermissionIllustration(granted: grants)
+                case .practice: PracticeScene(phase: phase)
+                case .agent, .voice:
+                    OrbitArtwork(size: 211)
+                        .overlay(alignment: .bottom) {
+                            if step == .voice {
+                                ScopeChip(icon: "waveform", label: tr("按住说话", "Push to talk")).offset(y: 15)
+                            }
+                        }
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 14)
-            .frame(width: Self.card.width, height: Self.card.height, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(paper))
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
-            .offset(x: Self.card.minX, y: Self.card.minY)
-
-            if phase == .asked {
-                Text("\u{201C}Search the directory for Jev\u{201D}")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
-                    .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(paper))
-                    .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
-                    .fixedSize()
-                    .offset(x: 470, y: 64)
+            .frame(maxWidth: .infinity, minHeight: 235)
+            .accessibilityHidden(true)
+            Spacer(minLength: 16)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(OnboardingTab.allCases, id: \.self) { tab in
+                    let active = step.tab == tab
+                    let done = step.tab.map { tab.rawValue < $0.rawValue } ?? true
+                    HStack(spacing: 11) {
+                        ZStack {
+                            Circle().fill(active ? P.brand : P.surface).frame(width: 27, height: 27)
+                            if done { Image(systemName: "checkmark").font(T.label).foregroundStyle(P.success) }
+                            else {
+                                Text("\(tab.number)").font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(active ? Color.white : P.ink2)
+                            }
+                        }
+                        Text(tab.titleForSetup).font(.system(size: 14, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? P.accent : P.ink2)
+                    }
+                    .frame(height: 42)
+                }
             }
-            // The Drop's tip sits on the target.
-            BuddyView(state: buddy).scaleEffect(1.4)
-                .frame(width: 28, height: 28)
-                .offset(x: target.x - 4, y: target.y - 4)
-            if phase.running && phase != .asked {
-                Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(orange))
-                    .fixedSize()
-                    .offset(x: target.x + 30, y: target.y + 22)
+            .accessibilityElement(children: .ignore).obLabel(progress)
+            .padding(.leading, 32)
+            Spacer().frame(height: 46)
+        }
+        .frame(width: 255)
+        .background {
+            ZStack {
+                SetupTheme.sky(scheme)
+                RadialGradient(colors: [P.cyan.opacity(0.15), .clear], center: .topTrailing,
+                               startRadius: 10, endRadius: 277)
+                RadialGradient(colors: [P.indigo.opacity(0.13), .clear], center: .bottomLeading,
+                               startRadius: 0, endRadius: 260)
             }
         }
-        .frame(width: 720, height: OnboardingView.practiceHeight)
-        .environment(\.colorScheme, .light)
+        .clipped()
+    }
+}
+
+extension OnboardingTab {
+    var titleForSetup: String {
+        switch self {
+        case .agent: return tr("模型与共享", "Model & sharing")
+        case .permissions: return tr("系统权限", "Permissions")
+        case .voice: return tr("语音偏好", "Voice")
+        }
     }
 }

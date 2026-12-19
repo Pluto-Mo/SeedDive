@@ -13,13 +13,13 @@ enum DrawMetrics {
     static let cardWidth: CGFloat = 260
     static let answerWidth: CGFloat = 380
     static let answerMaxHeight: CGFloat = 420
-    /// The Freefall mark (an "F" disc) that starts every label, pill and text,
+    /// SeedDive’s two arcs mark every text annotation,
     /// so no drawn word passes for the system's or another app's. Its width
     /// with the gap after it.
-    static let mark: CGFloat = 14
-    static let markSpan: CGFloat = 18
+    static let mark: CGFloat = 16
+    static let markSpan: CGFloat = 21
     /// The "Freefall" header line on note and answer cards.
-    static let cardHeader: CGFloat = 20
+    static let cardHeader: CGFloat = 25
 
     static func textSize(_ s: String, font: NSFont, width: CGFloat = 1000) -> CGSize {
         let r = (s as NSString).boundingRect(with: CGSize(width: width, height: 2000),
@@ -29,10 +29,15 @@ enum DrawMetrics {
     }
 
     /// A label pill's frame, its top centred under `anchor` (global points).
-    static func labelRect(_ text: String, icon: String?, at anchor: CGPoint) -> CGRect {
+    static func labelRect(_ text: String, icon: String?, at anchor: CGPoint, in bounds: CGRect? = nil) -> CGRect {
         let t = textSize(text, font: labelFont, width: 280)
-        let w = t.width + 20 + markSpan + (icon == nil ? 0 : 18), h = max(22, t.height + 8)
-        return CGRect(x: anchor.x - w / 2, y: anchor.y, width: w, height: h)
+        let w = t.width + 20 + markSpan + (icon == nil ? 0 : 18), h = max(27, t.height + 10)
+        var rect = CGRect(x: anchor.x - w / 2, y: anchor.y, width: w, height: h)
+        if let screen = bounds {
+            rect.origin.x = max(screen.minX + 6, min(rect.minX, screen.maxX - 6 - w))
+            rect.origin.y = max(screen.minY + 6, min(rect.minY, screen.maxY - 6 - h))
+        }
+        return rect
     }
 
     /// Where a shape's label goes (the pill's top centre): beside the shape
@@ -40,8 +45,20 @@ enum DrawMetrics {
     /// covers the least of the app: lists and forms run down, not across.
     static func labelAnchor(for item: DrawItem, bounds: CGRect?) -> CGPoint {
         let p = item.place
-        let size = labelRect(item.spec.text ?? "", icon: nil, at: .zero).size
+        let size = labelRect(item.spec.text ?? "", icon: item.spec.shape == .label ? item.spec.icon : nil, at: .zero).size
         switch item.spec.shape {
+        case .label:
+            guard item.onElement, let bounds else { return p.anchor }
+            // Leave the next row of a form legible. A coordinate label must
+            // stay at its supplied anchor, even if it overlaps another mark.
+            if p.rect.minX - size.width - 16 >= bounds.minX {
+                return CGPoint(x: p.rect.minX - size.width / 2 - 10, y: p.rect.midY - size.height / 2)
+            }
+            if p.rect.maxX + size.width + 16 < bounds.maxX {
+                return CGPoint(x: p.rect.maxX + size.width / 2 + 10, y: p.rect.midY - size.height / 2)
+            }
+            return p.anchor.y + size.height < bounds.maxY - 6 ? p.anchor
+                : CGPoint(x: p.rect.midX, y: p.rect.minY - size.height - 8)
         case .arrow, .line:
             let a = p.points.first ?? p.anchor, b = p.points.last ?? p.anchor
             // At the tail, away from the head.
@@ -66,12 +83,12 @@ enum DrawMetrics {
         // earlier than NSString measures); the icon sits in the header.
         let extra: CGFloat = 28 + 8
         let t = textSize(text, font: cardFont, width: cardWidth - extra)
-        return CGSize(width: min(cardWidth + 20, max(120, t.width + extra)), height: t.height + 22 + cardHeader)
+        return CGSize(width: min(cardWidth + 20, max(134, t.width + extra)), height: t.height + 22 + cardHeader)
     }
 
     static func answerEstimate(_ text: String) -> CGSize {
-        let t = textSize(text, font: NSFont.systemFont(ofSize: 13), width: answerWidth - 28)
-        return CGSize(width: answerWidth, height: min(answerMaxHeight, t.height + 60 + 8 * CGFloat(text.filter { $0 == "\n" }.count)))
+        let t = textSize(text, font: NSFont.systemFont(ofSize: 14), width: answerWidth - 36)
+        return CGSize(width: answerWidth, height: min(answerMaxHeight, t.height + 76 + 12 * CGFloat(text.filter { $0 == "\n" }.count)))
     }
 
     /// Where a card or the answer sits, in global points.
@@ -105,7 +122,7 @@ enum DrawMetrics {
 extension DrawItem {
     var color: Color {
         if let c = DrawColor.rgba(spec.color) { return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a) }
-        return Theme.Palette.canopy
+        return Theme.Palette.brand
     }
 
     var lineWidth: CGFloat {
@@ -123,7 +140,7 @@ extension DrawItem {
         let p = place
         switch spec.shape {
         case .box, .highlight:
-            return Path(roundedRect: p.rect, cornerRadius: min(8, min(p.rect.width, p.rect.height) / 3))
+            return Path(roundedRect: p.rect, cornerRadius: min(11, min(p.rect.width, p.rect.height) / 3))
         case .circle, .ellipse:
             // Start at the top so the pen draws it the way a hand would.
             var path = Path()
@@ -208,7 +225,7 @@ struct DrawLayerContent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .background(GeometryReader { g in
                     Color.clear.onAppear { onCardFrame(item.id, g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)) }
-                        .onChange(of: g.size) { _ in onCardFrame(item.id, g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)) }
+                        .onChange(of: g.size) { _, _ in onCardFrame(item.id, g.frame(in: .named("draw")).offsetBy(dx: bounds.minX, dy: bounds.minY)) }
                 })
                 .opacity(item.opacity(at: time))
                 .scaleEffect(reduceMotion ? 1 : 0.96 + 0.04 * k, anchor: .topLeading)
@@ -233,7 +250,8 @@ enum DrawRenderer {
         case .step:
             badge(item, in: &c, progress: k, reduce: reduce, bounds: bounds)
         case .label:
-            pill(item.spec.text ?? "", icon: item.spec.icon, at: item.place.anchor, color: color, in: &c)
+            pill(item.spec.text ?? "", icon: item.spec.icon, at: DrawMetrics.labelAnchor(for: item, bounds: bounds),
+                 color: color, bounds: bounds, in: &c)
         case .text:
             text(item.spec.text ?? "", at: item.place.anchor, color: color, in: &c)
         default:
@@ -243,12 +261,11 @@ enum DrawRenderer {
                 c.stroke(path, with: .color(color.opacity(0.38)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
                 break
             }
-            // Soft glow, a dark halo for light backgrounds, then the ink.
-            c.drawLayer { l in
-                l.addFilter(.blur(radius: 5))
-                l.stroke(path, with: .color(color.opacity(0.55)), style: StrokeStyle(lineWidth: w + 5, lineCap: .round, lineJoin: .round))
-            }
-            c.stroke(path, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: w + 2.5, lineCap: .round, lineJoin: .round))
+            // A two-tone silhouette remains legible above bright or dark windows.
+            c.stroke(path, with: .color(Theme.Palette.midnight.opacity(0.29)),
+                     style: StrokeStyle(lineWidth: w + 3.3, lineCap: .round, lineJoin: .round))
+            c.stroke(path, with: .color(.white.opacity(0.91)),
+                     style: StrokeStyle(lineWidth: w + 1.9, lineCap: .round, lineJoin: .round))
             c.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
             if (item.spec.shape == .box || item.spec.shape == .highlight), k >= 1 {
                 c.fill(full, with: .color(color.opacity(0.08)))
@@ -261,7 +278,7 @@ enum DrawRenderer {
             if let label = item.spec.text, !label.isEmpty, k > 0.6 {
                 var l = c
                 l.opacity = alpha * min(1, (k - 0.6) / 0.4)
-                pill(label, icon: nil, at: DrawMetrics.labelAnchor(for: item, bounds: bounds), color: color, in: &l)
+                pill(label, icon: nil, at: DrawMetrics.labelAnchor(for: item, bounds: bounds), color: color, bounds: bounds, in: &l)
             }
         }
         if hover { closeButton(DrawMetrics.closeRect(for: item), in: &ctx) }
@@ -275,48 +292,55 @@ enum DrawRenderer {
         var tip = Path()
         tip.move(to: b)
         tip.addLine(to: l)
+        tip.addLine(to: CGPoint(x: b.x - cos(angle) * size * 0.62, y: b.y - sin(angle) * size * 0.62))
         tip.addLine(to: r)
         tip.closeSubpath()
         c.stroke(tip, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
         c.fill(tip, with: .color(color))
     }
 
-    static func pill(_ text: String, icon: String?, at anchor: CGPoint, color: Color, in c: inout GraphicsContext) {
+    static func pill(_ text: String, icon: String?, at anchor: CGPoint, color: Color, bounds: CGRect?, in c: inout GraphicsContext) {
         guard !text.isEmpty else { return }
-        let r = DrawMetrics.labelRect(text, icon: icon, at: anchor)
-        let shape = Path(roundedRect: r, cornerRadius: r.height / 2)
-        c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.25), radius: 4, y: 2))
-            l.fill(shape, with: .color(color))
+        let r = DrawMetrics.labelRect(text, icon: icon, at: anchor, in: bounds)
+        let shape = Path(roundedRect: r, cornerRadius: 9)
+        c.drawLayer { layer in
+            layer.addFilter(.shadow(color: Theme.Palette.shadow, radius: 6, y: 2))
+            layer.fill(shape, with: .color(Theme.Palette.surface))
         }
-        c.stroke(shape, with: .color(.white.opacity(0.85)), lineWidth: 1)
-        var x = r.minX + 8
-        mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: .white, ink: color, in: &c)
-        x += DrawMetrics.markSpan + 2
+        c.stroke(shape, with: .color(Theme.Palette.hairlineStrong), lineWidth: 1)
+        var x = r.minX + 9
+        mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: color, ink: .white, in: &c)
+        x += DrawMetrics.markSpan
         if let icon {
-            let img = c.resolve(Image(systemName: icon))
-            c.draw(img, in: CGRect(x: x, y: r.midY - 7, width: 14, height: 14))
+            var image = c.resolve(Image(systemName: icon))
+            image.shading = .color(Theme.Palette.ink2)
+            c.draw(image, in: CGRect(x: x, y: r.midY - 7, width: 14, height: 14))
             x += 18
         }
-        let t = c.resolve(Text(text).font(Font(DrawMetrics.labelFont)).foregroundColor(.white))
-        c.draw(t, at: CGPoint(x: x, y: r.midY), anchor: .leading)
+        let title = c.resolve(Text(text).font(Font(DrawMetrics.labelFont)).foregroundColor(Theme.Palette.ink))
+        c.draw(title, in: CGRect(x: x, y: r.minY + 5, width: r.maxX - x - 9, height: r.height - 8))
     }
 
     static func text(_ s: String, at p: CGPoint, color: Color, in c: inout GraphicsContext) {
+        let size = DrawMetrics.textSize(s, font: DrawMetrics.textFont)
+        let origin = CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y)
+        let rect = CGRect(x: p.x - 4, y: p.y - size.height / 2 - 3, width: size.width + DrawMetrics.markSpan + 8, height: size.height + 6)
+        c.fill(Path(roundedRect: rect, cornerRadius: 7), with: .color(Theme.Palette.surface))
         mark(at: CGPoint(x: p.x + DrawMetrics.mark / 2, y: p.y), disc: color, ink: .white, in: &c)
-        var l = c
-        l.addFilter(.shadow(color: .black.opacity(0.55), radius: 2))
-        l.draw(l.resolve(Text(s).font(Font(DrawMetrics.textFont)).foregroundColor(color)),
-               at: CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y), anchor: .leading)
+        c.draw(c.resolve(Text(s).font(Font(DrawMetrics.textFont)).foregroundColor(Theme.Palette.ink)), at: origin, anchor: .leading)
     }
 
-    /// The Freefall mark: a small disc with an "F", the same on every drawn word.
+    /// Use a real path, including in offline ImageRenderer captures.
     static func mark(at p: CGPoint, disc: Color, ink: Color, in c: inout GraphicsContext) {
         let d = DrawMetrics.mark
-        let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
-        c.fill(Path(ellipseIn: r), with: .color(disc))
-        let f = c.resolve(Text("F").font(.system(size: 9.5, weight: .heavy, design: .rounded)).foregroundColor(ink))
-        c.draw(f, at: p)
+        let frame = CGRect(x: p.x - d/2, y: p.y - d/2, width: d, height: d)
+        c.fill(Path(roundedRect: frame, cornerRadius: 5), with: .color(Theme.Palette.brand))
+        let arc = SeedOrbit().path(in: frame.insetBy(dx: 1, dy: 1))
+        c.fill(arc, with: .color(ink))
+        let turn = CGAffineTransform(translationX: 2 * p.x, y: 2 * p.y).scaledBy(x: -1, y: -1)
+        c.fill(arc.applying(turn), with: .color(ink))
+        c.fill(Path(ellipseIn: frame.insetBy(dx: 6, dy: 6)), with: .color(ink))
+        c.stroke(Path(roundedRect: frame, cornerRadius: 5), with: .color(disc), lineWidth: 1.2)
     }
 
     static func badge(_ item: DrawItem, in c: inout GraphicsContext, progress k: Double, reduce: Bool, bounds: CGRect? = nil) {
@@ -327,31 +351,32 @@ enum DrawRenderer {
         let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
         c.drawLayer { l in
             l.addFilter(.shadow(color: .black.opacity(0.3), radius: 4, y: 2))
-            l.fill(Path(ellipseIn: r), with: .color(item.color))
+            l.fill(Path(roundedRect: r, cornerRadius: 8 * s), with: .color(Theme.Palette.brand))
         }
-        c.stroke(Path(ellipseIn: r), with: .color(.white), lineWidth: 2)
+        c.stroke(Path(roundedRect: r, cornerRadius: 8 * s), with: .color(.white), lineWidth: 2.5)
+        c.stroke(Path(roundedRect: r.insetBy(dx: -1.7, dy: -1.7), cornerRadius: 9 * s), with: .color(item.color), lineWidth: 1)
         let n = c.resolve(Text("\(item.spec.step ?? 1)").font(.system(size: 13 * s, weight: .bold, design: .rounded)).foregroundColor(.white))
         c.draw(n, at: p)
         if let label = item.spec.text, !label.isEmpty, k > 0.5 {
             var a = DrawMetrics.labelAnchor(for: item, bounds: bounds)
             if item.spec.icon != nil { a.x += 9 }
-            pill(label, icon: item.spec.icon, at: a, color: item.color, in: &c)
+            pill(label, icon: item.spec.icon, at: a, color: item.color, bounds: bounds, in: &c)
         }
     }
 
     static func closeButton(_ r: CGRect, in c: inout GraphicsContext) {
         c.drawLayer { l in
             l.addFilter(.shadow(color: .black.opacity(0.3), radius: 3, y: 1))
-            l.fill(Path(ellipseIn: r), with: .color(Color(nsColor: .windowBackgroundColor).opacity(0.95)))
+            l.fill(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.Palette.surface))
         }
-        c.stroke(Path(ellipseIn: r), with: .color(.primary.opacity(0.15)), lineWidth: 0.5)
+        c.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.Palette.hairlineStrong), lineWidth: 1)
         var x = Path()
         let i = r.insetBy(dx: 5.5, dy: 5.5)
         x.move(to: CGPoint(x: i.minX, y: i.minY))
         x.addLine(to: CGPoint(x: i.maxX, y: i.maxY))
         x.move(to: CGPoint(x: i.maxX, y: i.minY))
         x.addLine(to: CGPoint(x: i.minX, y: i.maxY))
-        c.stroke(x, with: .color(.primary.opacity(0.8)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        c.stroke(x, with: .color(Theme.Palette.ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
     }
 
     /// A thin dashed line from a card to what it is about.
@@ -364,15 +389,16 @@ enum DrawRenderer {
         guard hypot(to.x - from.x, to.y - from.y) > 12 else { return }
         var path = Path()
         path.move(to: from)
-        path.addLine(to: to)
+        let hinge = (from.x + to.x) / 2
+        path.addCurve(to: to, control1: CGPoint(x: hinge, y: from.y), control2: CGPoint(x: hinge, y: to.y))
         var l = c
         l.opacity = item.opacity(at: time) * 0.8
-        l.stroke(path, with: .color(item.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [4, 4]))
+        l.stroke(path, with: .color(item.color), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [1, 5]))
         l.fill(Path(ellipseIn: CGRect(x: to.x - 3, y: to.y - 3, width: 6, height: 6)), with: .color(item.color))
     }
 }
 
-/// A small capsule button on the answer card.
+/// An action in the answer header, also available to VoiceOver.
 struct CardButton: View {
     let title: String?
     let symbol: String
@@ -385,11 +411,11 @@ struct CardButton: View {
             Image(systemName: symbol).font(.system(size: 10, weight: .bold))
             if let title { Text(title).font(Theme.Typography.caption) }
         }
-        .foregroundStyle(Theme.Palette.ink2)
-        .padding(.horizontal, title == nil ? 6 : 8)
-        .frame(height: 22)
-        .background(Capsule().fill(Theme.Palette.ink.opacity(hover ? 0.12 : 0.06)))
-        .contentShape(Capsule())
+        .foregroundStyle(hover ? Theme.Palette.accent : Theme.Palette.ink2)
+        .padding(.horizontal, title == nil ? 8 : 10)
+        .frame(height: 27)
+        .background(hover ? Theme.Palette.tint : Theme.Palette.quiet, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(perform: action)
         .help(help)
@@ -400,36 +426,46 @@ struct CardButton: View {
     }
 }
 
-/// A short glass note (`card`), headed "Freefall" like the answer card so it
-/// never passes for a system alert or another app's.
+/// Always identify who drew a note, even on a white app window.
 struct NoteCard: View {
     let text: String
     let icon: String?
     let accent: Color
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 11, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
-            }
-            .frame(height: DrawMetrics.cardHeader - 4)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                SeedWordmark(size: 13)
+                if let icon {
+                    Spacer(minLength: 3)
+                    Image(systemName: icon).foregroundStyle(accent).font(Theme.Typography.label)
+                }
+            }.frame(height: DrawMetrics.cardHeader - 6)
             Text(text).font(Font(DrawMetrics.cardFont)).foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall note: \(text)")
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2).fill(accent).frame(width: 3).padding(.vertical, 8).padding(.leading, 4)
-        }
-        .floatingSurface(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .accessibilityLabel(tr("SeedDive 备注，\(text)", "SeedDive note, \(text)"))
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .layeredPanel(RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 }
 
 /// The written answer: headings, steps, lists and code; scrolls when long;
 /// Copy and close at the top. A click on the card dismisses it.
+private struct OfflineDrawing: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var offlineDrawing: Bool {
+        get { self[OfflineDrawing.self] }
+        set { self[OfflineDrawing.self] = newValue }
+    }
+}
+
 struct AnswerCard: View {
+    @Environment(\.offlineDrawing) private var offline
     let text: String
     let icon: String?
     let accent: Color
@@ -439,43 +475,53 @@ struct AnswerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 12, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+                SeedWordmark(size: 15)
+                if let icon { Image(systemName: icon).foregroundStyle(accent).font(Theme.Typography.label) }
                 Spacer()
                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
-                CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
+                CardButton(title: copied ? tr("已复制", "Copied") : tr("复制", "Copy"), symbol: copied ? "checkmark" : "doc.on.doc", help: tr("复制回答", "Copy the answer")) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(AnswerBlock.plain(text), forType: .string)
                     copied = true
                 }
-                CardButton(title: nil, symbol: "xmark", help: "Dismiss the answer (Esc)", action: onClose)
+                CardButton(title: nil, symbol: "xmark", help: tr("关闭回答（Esc）", "Dismiss the answer (Esc)"), action: onClose)
             }
             .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .padding(.vertical, 10)
+            Rectangle().fill(Theme.Palette.hairline).frame(height: 1).padding(.horizontal, 14)
             ViewThatFits(in: .vertical) {
                 blocks
-                ScrollView(.vertical) { blocks }
+                if offline {
+                    // ImageRenderer omits AppKit scrollers. Show the same first
+                    // viewport, including a bottom fade for the unseen content.
+                    blocks.fixedSize(horizontal: false, vertical: true)
+                        .frame(height: DrawMetrics.answerMaxHeight - 48, alignment: .top).clipped()
+                        .overlay(alignment: .bottom) {
+                            LinearGradient(colors: [Theme.Palette.surface.opacity(0), Theme.Palette.surface],
+                                           startPoint: .top, endPoint: .bottom).frame(height: 34)
+                        }
+                } else { ScrollView(.vertical) { blocks } }
             }
-            .frame(maxHeight: DrawMetrics.answerMaxHeight - 40)
+            .frame(maxHeight: DrawMetrics.answerMaxHeight - 48)
         }
         .frame(width: DrawMetrics.answerWidth, alignment: .leading)
-        .floatingSurface(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+        .layeredPanel(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: onClose)
         // Belt and braces with attributed(): no URL ever opens from the card.
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall's answer")
+        .accessibilityLabel(tr("SeedDive 的回答", "SeedDive’s answer"))
     }
 
     var blocks: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(AnswerBlock.parse(text).enumerated()), id: \.offset) { _, b in block(b) }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 4)
-        .padding(.bottom, 14)
+        .lineSpacing(3)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 15)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -495,28 +541,28 @@ struct AnswerCard: View {
     @ViewBuilder func block(_ b: AnswerBlock) -> some View {
         switch b {
         case .heading(let level, let t):
-            inline(t).font(.system(size: level == 1 ? 15 : 13.5, weight: .semibold)).foregroundStyle(Theme.Palette.ink)
+            inline(t).font(.system(size: level == 1 ? 18 : 15, weight: .semibold)).foregroundStyle(Theme.Palette.ink)
                 .padding(.top, 2)
         case .paragraph(let t):
-            inline(t).font(.system(size: 13)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
+            inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
         case .bullet(let t):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Circle().fill(accent).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-                inline(t).font(.system(size: 13)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
+                RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.accent).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
             }
         case .numbered(let n, let t):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text("\(n)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                    .frame(width: 18, height: 18).background(Circle().fill(accent))
-                inline(t).font(.system(size: 13)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
+                Text("\(n)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.Palette.accent)
+                    .frame(width: 20, height: 20).background(Theme.Palette.tint, in: RoundedRectangle(cornerRadius: 6))
+                inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
             }
         case .code(let t):
             Text(t).font(Theme.Typography.mono).foregroundStyle(Theme.Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.Palette.surfaceSunken))
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.Palette.surfaceSunken))
         case .rule:
-            Divider()
+            Rectangle().fill(Theme.Palette.hairline).frame(height: 1)
         }
     }
 }

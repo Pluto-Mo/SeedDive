@@ -113,70 +113,82 @@ final class SpeechModels: ObservableObject {
     }
 }
 
-/// Settings > Voice: who turns speech into text.
+/// The service owns all downloads. Opening the panel only checks local status.
 struct SpeechRecognitionSection: View {
     @ObservedObject var state: AppState
     @StateObject private var models = SpeechModels()
-
+    @Environment(\.onboardingStatic) var preview
     var body: some View {
-        Section(header: FormHeader("Speech recognition")) {
-            Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
-                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
-                    Text($0.name + " (on this Mac)").tag($0.id)
-                }
+        PreferenceGroup(tr("转写模型", "Speech recognition"), icon: "character.bubble") {
+            PreferenceRow(tr("识别方式", "Transcription")) {
+                Picker(tr("识别方式", "Transcription"), selection: $state.speechModel) {
+                    Text(state.voiceLocal ? tr("本机 Whisper 服务", "Local Whisper server") : tr("云端", "Cloud")).tag("")
+                    ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
+                        Text($0.name + tr("（本机）", " (on this Mac)")).tag($0.id)
+                    }
+                }.seedPicker(tr("识别方式", "Transcription"), value: LocalSpeechModel.named(state.speechModel)?.name
+                    ?? (state.voiceLocal ? tr("本机 Whisper 服务", "Local Whisper server") : tr("云端", "Cloud"))).frame(width: 245)
             }
-            Text(note).font(T.callout).foregroundStyle(P.ink2)
-        }
-        .onAppear { models.refresh() }
-        Section(header: FormHeader("Models on this Mac")) {
-            if models.available {
-                if models.needsRuntime {
-                    Text("On-device speech is not part of this brain. Freefall.dmg includes it; for a source install with Python 3.12 or 3.13, run in the Freefall folder: make app")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-                ForEach(LocalSpeechModel.all) { row($0) }
-            } else {
-                Text("On-device speech needs Python 3.12 or 3.13. Install Python 3.13, delete the .venv folder in the Freefall folder, then run: make app")
-                    .font(T.callout).foregroundStyle(P.ink2)
+            PreferenceHint(note)
+            if !models.available || models.needsRuntime {
+                PreferenceHint(tr("本机转写需要 Python 3.12 或 3.13 和语音组件。可使用完整磁盘映像，或在源码目录运行 make app。",
+                                  "Local speech needs Python 3.12 or 3.13 and the speech runtime. Use the full disk image or run make app in the source folder."), color: P.hold)
             }
+            ForEach(LocalSpeechModel.all) { m in
+                Rectangle().fill(P.hairline).frame(height: 0.8)
+                row(m)
+            }
+        }.onAppear {
+            if !preview { models.refresh() }
         }
     }
 
     func row(_ m: LocalSpeechModel) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(m.name)
-                Text(m.size).font(T.caption).foregroundStyle(P.ink3)
-                Spacer()
-                switch models.state(m.id) {
-                case .checking, .unavailable: ProgressView().controlSize(.small)
-                case .missing, .failed:
-                    Button("Download") { models.install(m.id) { state.speechModel = m.id } }
-                        .disabled(models.working != nil || models.needsRuntime)
-                case .downloading(let p):
-                    ProgressView(value: p).frame(width: 110)
-                    Text("\(Int(p * 100)) %").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                    Button("Cancel") { models.cancel() }
-                case .ready:
-                    if state.speechModel == m.id { Text("In use").font(T.caption).foregroundStyle(P.landed) }
-                    Button("Remove") {
-                        if state.speechModel == m.id { state.speechModel = "" }
-                        models.remove(m.id)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 9) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text(m.name).font(T.headline)
+                        Text(m.size).font(T.mono).foregroundStyle(P.ink2)
                     }
-                    .disabled(models.working != nil)
+                    PreferenceHint(m.displayNote)
+                }
+                Spacer()
+                if !models.available || models.needsRuntime {
+                    StatusTag(text: tr("需要本机转写组件", "Requires local speech"), color: P.hold)
+                } else {
+                    switch preview ? OnboardingRender.speech(ready: ["whisper:small"]).state(m.id) : models.state(m.id) {
+                    case .checking, .unavailable: ProgressView().controlSize(.small)
+                    case .missing, .failed:
+                        Button { models.install(m.id) { state.speechModel = m.id } } label: {
+                            Label(tr("下载", "Download"), systemImage: "arrow.down")
+                        }.disabled(models.working != nil)
+                        .accessibilityLabel(tr("下载", "Download ") + m.name)
+                    case .downloading(let progress):
+                        ProgressView(value: progress).frame(width: 90)
+                        Text("\(Int(progress * 100))%").font(T.mono.monospacedDigit())
+                        Button(tr("取消", "Cancel")) { models.cancel() }
+                    case .ready:
+                        if state.speechModel == m.id { StatusTag(text: tr("使用中", "Selected"), color: P.success) }
+                        Button(tr("移除", "Remove")) {
+                            if state.speechModel == m.id { state.speechModel = "" }
+                            models.remove(m.id)
+                        }.disabled(models.working != nil).accessibilityLabel(tr("移除", "Remove ") + m.name)
+                    }
                 }
             }
-            Text(m.note).font(T.callout).foregroundStyle(P.ink2)
-            if case .failed(let why) = models.state(m.id) { Text(why).font(T.callout).foregroundStyle(.red) }
-            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(.red) }
+            if case .failed(let why) = models.state(m.id) { PreferenceHint(why, color: P.danger) }
+            if let why = models.removalErrors[m.id] { PreferenceHint(why, color: P.danger) }
         }
     }
 
     var note: String {
         if let refusal = state.doubaoLiveRefusal { return refusal.full }
-        return state.speechModel.isEmpty
-            ? "Your voice goes to a cloud service. Download a model below (from Hugging Face) to transcribe on this Mac instead, with no key."
-            : "Used for the talk keys. Your voice stays on this Mac; the text of what you say still goes to your model. Live mode stays off while a model here is in use, because it streams your voice to its model."
+        if !state.speechModel.isEmpty || state.voiceLocal || state.voiceStaysLocal {
+            return tr("录音由本机处理，转写文字发给模型。连续语音需要传输音频，因此保持关闭。",
+                      "Audio stays on this Mac. Your model still receives the words. Live is off because it streams your voice to its model.")
+        }
+        return tr("语音会发给云端。可从 Hugging Face 下载模型，改为在本机转写。",
+                  "Your voice goes to a cloud service. Download a model from Hugging Face to transcribe locally.")
     }
 }

@@ -1,58 +1,59 @@
 import AppKit
+import FreefallCore
 import SwiftUI
 
-/// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
-/// at (3, 3), which is the hotspot.
-public struct DropShape: Shape {
-    public init() {}
-    public func path(in rect: CGRect) -> Path {
-        let k = rect.width / 28
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
-        var path = Path()
-        path.move(to: p(3, 3))
-        path.addLine(to: p(18.43, 7.34))
-        let c = p(16, 16)
-        let a0 = atan2(7.34 - 16, 18.43 - 16)
-        let a1 = atan2(18.43 - 16, 7.34 - 16)
-        path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
-        path.closeSubpath()
-        return path
+private typealias Ink = Theme.Palette
+private typealias TypeScale = Theme.Typography
+
+/// A pointed flag and a detached beacon rather than a replacement mouse cursor.
+/// The (3, 3) tip is the protocol hotspot, including in reduced-motion mode.
+private struct PointerTip: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 3, y: 3))
+        p.addLine(to: CGPoint(x: 19, y: 7))
+        p.addLine(to: CGPoint(x: 9, y: 18))
+        p.closeSubpath()
+        return p
     }
 }
 
-/// Inner glyph: pause bars, check or "!".
-struct BuddyGlyph: View {
+struct PointerMedallion: View {
     let state: BuddyState
+    let time: Double
     var body: some View {
         Group {
             switch state {
-            case .paused, .waiting:
-                HStack(spacing: 2.2) {
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
-                }
-            case .error:
-                Text("!").font(.system(size: 10, weight: .heavy))
-            case .done:
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .heavy))
-            default:
-                EmptyView()
+            case .idle, .working: SeedMark(size: 14, monochrome: true)
+            case .thinking: PulseTrace(time: time)
+            default: Image(systemName: state.symbol).font(.system(size: 9.5, weight: .bold))
             }
         }
         .foregroundStyle(.white)
-        .position(x: 16, y: 16)
-        .transition(.scale.combined(with: .opacity))
+        .frame(width: 18, height: 18)
+        .background(Theme.Gradient.body(for: state), in: Circle())
+        .overlay(Circle().stroke(.white, lineWidth: 1.55))
     }
 }
 
-/// The companion body with its state effects. 28 x 28, tip at (3, 3).
-public struct BuddyView: View {
-    public let state: BuddyState
-    public var micLevel: Double = 0
-    public var time: Double = 0
-    public var breath: Double = 0
-    public var burst: Double? = nil  // seconds since a done burst started
+struct PulseTrace: View {
+    let time: Double
+    var body: some View {
+        HStack(spacing: 1.2) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle().frame(width: 2.4, height: 2.4)
+                    .offset(y: Theme.Motion.reduce ? 0 : sin(time * 6 - Double(index) * 1.3) * 1.6)
+            }
+        }
+    }
+}
 
+public struct GuidePointer: View {
+    public let state: BuddyState
+    public var micLevel: Double
+    public var time: Double
+    public var breath: Double
+    public var burst: Double?
     public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
         self.state = state
         self.micLevel = micLevel
@@ -61,90 +62,39 @@ public struct BuddyView: View {
         self.burst = burst
     }
 
-    var glow: (Color, CGFloat, CGFloat) {
-        switch state {
-        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
-        case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
-        }
-    }
-
     public var body: some View {
         let reduce = Theme.Motion.reduce
+        let stroke = Theme.Accessibility.increaseContrast
         ZStack {
             if state == .listening {
-                let lv = micLevel
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
-                    .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
-                if !reduce {
-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
-                        .frame(width: 22, height: 22)
-                        .scaleEffect(1.3 + lv * 1.3)
-                        .opacity(0.22)
-                        .position(x: 16, y: 16)
-                }
+                let scale = reduce ? 1 : 1 + max(0, min(micLevel, 1)) * 0.6
+                Circle().fill(Ink.success.opacity(0.18)).frame(width: 25, height: 25)
+                    .scaleEffect(scale).position(x: 16, y: 16)
             }
-            if let b = burst, b < 0.6 {
-                Circle().stroke(Theme.Palette.landed, lineWidth: 2)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(0.6 + 1.6 * (b / 0.6))
-                    .opacity(0.5 * (1 - b / 0.6))
-                    .position(x: 16, y: 16)
+            if let burst, !reduce, burst >= 0 && burst < 0.42 {
+                SeedOrbit().stroke(Ink.success, lineWidth: 1.6)
+                    .frame(width: 25, height: 25).rotationEffect(.degrees(170 * burst))
+                    .scaleEffect(1 + burst * 2).opacity(1 - burst/0.42).position(x: 16, y: 16)
             }
-            // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
-            if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
-            }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
-            if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
-            }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
-            BuddyGlyph(state: state)
+            PointerTip().fill(Theme.Gradient.body(for: state))
+                .overlay(PointerTip().stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)))
+            PointerMedallion(state: state, time: time)
+                .scaleEffect(reduce ? 1 : 1 + breath * 0.028)
+                .position(x: 16, y: 16)
         }
         .frame(width: 28, height: 28)
         .compositingGroup()
-        .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-        .offset(y: -1.5 * breath)
-        .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
+        .shadow(color: Ink.midnight.opacity(stroke ? 0.75 : 0.38), radius: stroke ? 1 : 2, y: 1)
+        .animation(Theme.Motion.snappy, value: state)
         .accessibilityHidden(true)
     }
 }
 
-extension BuddyState {
-    var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
-}
-
-/// A light band sweeping across at 115 degrees every 1.1 s.
-struct ShimmerBand: View {
-    let time: Double
-    var body: some View {
-        let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Color.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
-        let x: CGFloat = -24 + 48 * CGFloat(phase)
-        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-            .frame(width: 14, height: 48)
-            .rotationEffect(.degrees(25))
-            .offset(x: x)
-            .frame(width: 28, height: 28)
-    }
-}
-
-/// Capsule under the buddy: state dot, word, stop button.
-public struct LabelPill: View {
+public struct ActivityBadge: View {
     public let state: BuddyState
     public let text: String
-    public var time: Double = 0
+    public let time: Double
     public var onStop: () -> Void
-
     public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
@@ -152,101 +102,95 @@ public struct LabelPill: View {
         self.onStop = onStop
     }
 
-    public var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(state.dot).frame(width: 6, height: 6)
-                .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
-            labelText
-            Button(action: onStop) {
-                ZStack {
-                    Circle().fill(Theme.Palette.ink.opacity(0.10))
-                    RoundedRectangle(cornerRadius: 1.5).fill(Theme.Palette.ink).frame(width: 7, height: 7)
-                }
-                .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 26)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall, \(text)")
+    private var title: String {
+        if text == state.word || text.isEmpty { return state.localizedWord }
+        return text
     }
 
-    @ViewBuilder var labelText: some View {
-        let t = Text(text).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink)
-        if state == .thinking && !Theme.Motion.reduce {
-            let phase = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-            t.overlay(
-                LinearGradient(stops: [.init(color: .clear, location: max(0, phase - 0.25)),
-                                       .init(color: Theme.Palette.sky, location: phase),
-                                       .init(color: .clear, location: min(1, phase + 0.25))],
-                               startPoint: .leading, endPoint: .trailing)
-                    .mask(t)
-            )
-        } else {
-            t.contentTransition(.interpolate)
+    public var body: some View {
+        HStack(spacing: 7) {
+            Group {
+                if state == .thinking { PulseTrace(time: time) }
+                else { Image(systemName: state.symbol).font(.system(size: 11, weight: .bold)) }
+            }
+            .frame(width: 18, height: 18).foregroundStyle(state.dot)
+            .background(state.dot.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            Text(title).font(TypeScale.label).lineLimit(2).help(title).foregroundStyle(Ink.ink)
+                .frame(maxWidth: 300, alignment: .leading)
+            Rectangle().fill(Ink.hairline).frame(width: 1, height: 14)
+            Button(action: onStop) {
+                Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Ink.danger).frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(tr("停止任务", "Stop task"))
+            .accessibilityLabel(tr("停止任务", "Stop task"))
         }
+        .padding(.leading, 8).padding(.trailing, 1).padding(.vertical, 3)
+        .layeredPanel(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("SeedDive, \(title)")
     }
 }
 
-/// Countdown ring + summary + Cancel / Now. Replaces the label pill.
-public struct ConfirmPill: View {
+/// Esc rejects. The approve button deliberately has no Return shortcut.
+/// Countdown expiry is a refusal, never a scheduled action.
+public struct DecisionBar: View {
     public let summary: String
     public let remaining: Double
     public let total: Double
-    public var hovering = false
+    public var hovering: Bool
+    public var availableWidth: CGFloat
     public var onApprove: (BuddyModel.ConfirmSource) -> Void
     public var onCancel: () -> Void
 
-    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false,
-                onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void)
-    {
+    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false, availableWidth: CGFloat = 620,
+                onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void) {
         self.summary = summary
         self.remaining = remaining
         self.total = total
         self.hovering = hovering
+        self.availableWidth = availableWidth
         self.onApprove = onApprove
         self.onCancel = onCancel
     }
 
     public var body: some View {
-        let secs = Int(remaining.rounded(.up))
-        HStack(spacing: 8) {
+        let seconds = max(0, Int(remaining.rounded(.up)))
+        let note = hovering ? tr("已暂停倒计时", "Timer paused")
+            : tr("\(seconds) 秒后自动拒绝", "Declines in \(seconds) s")
+        HStack(spacing: 10) {
             ZStack {
-                Circle().stroke(hovering ? Theme.Palette.hold.opacity(0.2) : Theme.Palette.ink.opacity(0.12), lineWidth: 2.2)
-                Circle().trim(from: 0, to: total > 0 ? remaining / total : 0)
-                    .stroke(Theme.Palette.hold, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                Circle().fill(Ink.warning)
+                Circle().trim(from: 0, to: total > 0 ? min(1, max(0, remaining / total)) : 0)
+                    .stroke(Ink.hold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text("\(secs)").font(Theme.Typography.monoStrong).foregroundStyle(Theme.Palette.ink)
+                Image(systemName: hovering ? "pause.fill" : "hand.raised.fill")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.hold)
+            }.frame(width: 29, height: 29)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(summary).font(TypeScale.headline).foregroundStyle(Ink.ink).lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true).help(summary)
+                Text(note).font(TypeScale.caption.monospacedDigit()).foregroundStyle(Ink.ink2).lineLimit(1).minimumScaleFactor(0.80)
             }
-            .frame(width: 22, height: 22)
-            Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
-            Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
-            Button("Cancel", action: onCancel)
-                .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
+            .frame(maxWidth: min(285, max(72, availableWidth - 263)), alignment: .leading)
+            Button(tr("拒绝", "Cancel"), action: onCancel)
+                .buttonStyle(DecisionButton(color: Ink.ink, filled: false))
                 .keyboardShortcut(.cancelAction)
-            // No Return shortcut: a Return still on its way from the agent's
-            // own typed line must never approve. Esc still cancels.
-            Button("Now") { onApprove(Self.buttonSource()) }
-                .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: false))
+            Button(tr("允许本次", "Allow once")) { onApprove(Self.buttonSource()) }
+                .buttonStyle(DecisionButton(color: .white, filled: true))
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .frame(height: 34)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
-        .fixedSize()
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .layeredPanel(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .fixedSize(horizontal: true, vertical: true)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
-        .accessibilityAction(named: "Cancel", onCancel)
-        .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
+        .accessibilityLabel("SeedDive, \(summary). \(note)")
+        .accessibilityAction(named: tr("拒绝", "Cancel"), onCancel)
+        .accessibilityAction(named: tr("允许本次", "Allow once")) { onApprove(.accessibility) }
     }
 
-    /// A click, or a key on the focused button (full keyboard access).
     static func buttonSource() -> BuddyModel.ConfirmSource {
         switch (NSApp as NSApplication?)?.currentEvent?.type {
         case .keyDown?, .keyUp?: return .key
@@ -255,66 +199,47 @@ public struct ConfirmPill: View {
     }
 }
 
-struct PillTextButton: ButtonStyle {
+struct DecisionButton: ButtonStyle {
     let color: Color
     let filled: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Theme.Typography.label)
-            .foregroundStyle(color)
-            .padding(.horizontal, 9)
-            .frame(height: 22)
-            .background(Capsule().fill(filled ? Theme.Palette.ink.opacity(configuration.isPressed ? 0.14 : 0.07) : .clear))
-            .contentShape(Capsule())
+        configuration.label.font(TypeScale.label).foregroundStyle(color)
+            .padding(.horizontal, 12).frame(height: 31)
+            .background(filled ? Ink.brand : Ink.quiet, in: RoundedRectangle(cornerRadius: 9))
+            .brightness(configuration.isPressed ? -0.1 : 0)
     }
 }
 
-/// Rounded bubble with a tail toward the buddy.
-public struct BubbleShape: Shape {
+public struct CaptionOutline: Shape {
     public var tailOnLeft: Bool
-    public func path(in r: CGRect) -> Path {
-        let tail: CGFloat = 8
-        let rect = CGRect(x: tailOnLeft ? r.minX + tail : r.minX, y: r.minY, width: r.width - tail, height: r.height)
-        var p = Path(roundedRect: rect, cornerRadius: min(Theme.Radius.bubble, rect.height / 2), style: .continuous)
-        let cy = r.midY
-        if tailOnLeft {
-            p.move(to: CGPoint(x: rect.minX + 1, y: cy - 5))
-            p.addQuadCurve(to: CGPoint(x: r.minX, y: cy), control: CGPoint(x: rect.minX - 2, y: cy - 1))
-            p.addQuadCurve(to: CGPoint(x: rect.minX + 1, y: cy + 5), control: CGPoint(x: rect.minX - 2, y: cy + 1))
-        } else {
-            p.move(to: CGPoint(x: rect.maxX - 1, y: cy - 5))
-            p.addQuadCurve(to: CGPoint(x: r.maxX, y: cy), control: CGPoint(x: rect.maxX + 2, y: cy - 1))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX - 1, y: cy + 5), control: CGPoint(x: rect.maxX + 2, y: cy + 1))
-        }
-        return p
+    public func path(in rect: CGRect) -> Path {
+        let radii = RectangleCornerRadii(topLeading: tailOnLeft ? 5 : 14, bottomLeading: 14,
+                                         bottomTrailing: 14, topTrailing: tailOnLeft ? 14 : 5)
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: rect)
     }
 }
 
-public struct SpeechBubble: View {
+public struct VoiceCaption: View {
     public let bubble: BuddyModel.Bubble
     public let time: Double
     public let tailOnLeft: Bool
-
     public var body: some View {
+        let transcript = bubble.style == .transcript
         let shown = String(bubble.text.prefix(bubble.visible(at: time)))
-        HStack(spacing: 1) {
-            Text(shown)
-                .font(Theme.Typography.bubble)
-                .foregroundStyle(bubble.style == .transcript ? Theme.Palette.ink2 : Theme.Palette.ink)
-            if bubble.style == .transcript {
-                Rectangle().fill(Theme.Palette.canopy).frame(width: 1.5, height: 15)
-                    .opacity(time.truncatingRemainder(dividingBy: 1) < 0.5 ? 1 : 0)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                if transcript { Image(systemName: "waveform").font(TypeScale.caption) }
+                else { SeedMark(size: 14) }
+                Text(transcript ? tr("你说", "You") : "SeedDive")
+                    .font(TypeScale.caption).foregroundStyle(transcript ? Ink.success : Ink.accent)
             }
+            Text(shown).font(TypeScale.bubble).foregroundStyle(Ink.ink).lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .lineLimit(4)
-        .frame(maxWidth: 240 - 24, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 9)
-        .padding(.leading, 12 + (tailOnLeft ? 8 : 0))
-        .padding(.trailing, 12 + (tailOnLeft ? 0 : 8))
-        .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft), material: .regularMaterial)
+        .frame(maxWidth: 206, alignment: .leading)
+        .padding(.horizontal, 13).padding(.vertical, 10)
+        .layeredPanel(CaptionOutline(tailOnLeft: tailOnLeft))
         .opacity(bubble.opacity(at: time))
-        .offset(y: -4 * (1 - bubble.opacity(at: time)))
         .accessibilityHidden(true)
     }
 }

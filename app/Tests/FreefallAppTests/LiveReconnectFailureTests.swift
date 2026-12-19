@@ -127,15 +127,15 @@ private func doubaoLiveState(enabled: Bool = true) -> AppState {
         #expect(!state.live && !state.wantsLive && !state.needsDisclosure && starts == 0)
         #expect(state.overlay.model.state == .error && state.answerIsProblem)
         let reason = try #require(state.answer)
-        #expect(reason.contains("voice clip") && reason.contains("Ark") && reason.contains("pause"))
-        #expect(!reason.contains("stream"))
-        #expect(reason.contains("Cloud") == !model.isEmpty)
-        #expect(reason.contains("Voice stays on this Mac") == local)
+        #expect(reason.contains(tr("录音片段", "voice clip")) && reason.contains(tr("方舟", "Ark")) && reason.contains(tr("停顿", "pause")))
+        #expect(!reason.contains(tr("实时传输", "stream")))
+        #expect(reason.contains(tr("改为云端", "Cloud")) == !model.isEmpty)
+        #expect(reason.contains(tr("关闭本机 Whisper 服务", "Voice stays on this Mac")) == local)
         #expect(reason.contains("--stt") == brain)
         #expect(reason.count <= 200 && !state.overlay.model.labelText.contains("…"))
-        #expect(section.note.contains("voice clip") && !section.note.contains("stream"))
-        #expect(!section.note.contains("goes to a cloud service"))
-        if brain { #expect(state.overlay.model.labelText.contains("local")) }
+        #expect(section.note.contains(tr("录音片段", "voice clip")) && !section.note.contains(tr("实时传输", "stream")))
+        #expect(!section.note.contains(tr("会发给云端。", "goes to a cloud service")))
+        if brain { #expect(state.overlay.model.labelText.contains(tr("本机", "local"))) }
         if let chosen = LocalSpeechModel.named(model) {
             #expect(state.overlay.model.labelText.hasPrefix(chosen.name))
         }
@@ -149,18 +149,18 @@ private func doubaoLiveState(enabled: Bool = true) -> AppState {
     state.captureMode = .screen
     let section = SpeechRecognitionSection(state: state)
     let settings = SettingsView(state: state)
-    #expect(section.note.contains("stream") && settings.captureNote.contains("streams"))
+    #expect(section.note.contains(tr("传输音频", "stream")) && settings.captureNote.contains(tr("共享时", "streams")))
     state.doubaoLive = true
-    #expect(section.note.contains("voice clip") && !section.note.contains("stream"))
-    #expect(settings.captureNote.contains("voice clip") && !settings.captureNote.contains("streams"))
-    #expect(settings.cloudSpeechNote.contains("Doubao Live") && settings.cloudSpeechNote.contains("On this Mac"))
+    #expect(section.note.contains(tr("录音片段", "voice clip")) && !section.note.contains(tr("传输音频", "stream")))
+    #expect(settings.captureNote.contains(tr("录音片段", "voice clip")) && !settings.captureNote.contains(tr("共享时", "streams")))
+    #expect(settings.cloudSpeechNote.contains(tr("豆包连续语音", "Doubao Live")) && settings.cloudSpeechNote.contains(tr("本机朗读", "On this Mac")))
     state.captureMode = .app
-    #expect(settings.captureNote.contains("Only that app"))
+    #expect(settings.captureNote.contains(tr("只发送所选应用", "Only that app")))
     state.captureMode = .screen
     state.model = "ep-other"
-    #expect(section.note.contains("stream") && !section.note.contains("Ark"))
-    #expect(settings.captureNote.contains("streams") && !settings.captureNote.contains("Ark"))
-    #expect(!settings.cloudSpeechNote.contains("Doubao"))
+    #expect(section.note.contains(tr("传输音频", "stream")) && !section.note.contains(tr("方舟", "Ark")))
+    #expect(settings.captureNote.contains(tr("共享时", "streams")) && !settings.captureNote.contains(tr("方舟", "Ark")))
+    #expect(!settings.cloudSpeechNote.contains(tr("豆包", "Doubao")))
 }
 
 /// A connected brain can also refuse Live after the app has started the mic.

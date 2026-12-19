@@ -104,10 +104,12 @@ struct ModelPicksNote: View {
 
     var body: some View {
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(lines, id: \.self) { Text($0) }
+            VStack(alignment: .leading, spacing: 6) {
+                Label(tr("模型评测", "Model benchmarks"), systemImage: "chart.bar").font(T.label).foregroundStyle(P.accent)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line) }
             }
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(P.quiet, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityElement(children: .combine)
         }
     }

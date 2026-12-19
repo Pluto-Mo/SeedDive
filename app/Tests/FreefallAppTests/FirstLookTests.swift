@@ -115,12 +115,12 @@ private func firstRunState() -> (AppState, () -> [String]) {
 @MainActor @Test func theAgentPageOffersItAndSaysNothingLeavesTheMac() async {
     let (s, _) = firstRunState()
     let entries = await spoken(.agent, s)
-    let look = entries.first { $0.control && $0.label == "See it work first: try scroll down" }
-    #expect(look?.hint?.contains("no model, no key and no permission") == true)
-    #expect(look?.hint?.contains("nothing leaves this Mac") == true)
+    let look = entries.first { $0.control && $0.label == tr("先试一次向下滚动", "See it work first: try scroll down") }
+    #expect(look?.hint?.contains(tr("无需模型、密钥或权限", "no model, no key and no permission")) == true)
+    #expect(look?.hint?.contains(tr("数据不离开本机", "nothing leaves this Mac")) == true)
     s.autoStartBrain = false
     let without = await spoken(.agent, s)
-    #expect(!without.contains { $0.label.hasPrefix("See it work first") }, "not offered when it cannot start its own brain")
+    #expect(!without.contains { $0.label.hasPrefix(tr("先试一次", "See it work first")) }, "not offered when it cannot start its own brain")
 }
 
 /// Review of e425cd6c: after the first look the Demo brain kept running, so

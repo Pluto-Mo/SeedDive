@@ -180,17 +180,18 @@ enum DrawHitTest {
             if let l = it.spec.text, !l.isEmpty {
                 var at = DrawMetrics.labelAnchor(for: it, bounds: bounds)
                 if it.spec.icon != nil { at.x += 9 }
-                out.append(DrawMetrics.labelRect(l, icon: it.spec.icon, at: at))
+                out.append(DrawMetrics.labelRect(l, icon: it.spec.icon, at: at, in: bounds))
             }
             return out
         case .label:
-            return [DrawMetrics.labelRect(it.spec.text ?? "", icon: it.spec.icon, at: a)]
+            let anchor = DrawMetrics.labelAnchor(for: it, bounds: bounds)
+            return [DrawMetrics.labelRect(it.spec.text ?? "", icon: it.spec.icon, at: anchor, in: bounds)]
         case .text:
             let s = DrawMetrics.textSize(it.spec.text ?? "", font: DrawMetrics.textFont)
-            return [CGRect(x: a.x, y: a.y - s.height / 2, width: s.width + DrawMetrics.markSpan, height: s.height)]
+            return [CGRect(x: a.x, y: a.y - s.height / 2, width: s.width + DrawMetrics.markSpan, height: s.height).insetBy(dx: -4, dy: -3)]
         default:
             if let l = it.spec.text, !l.isEmpty {
-                return [DrawMetrics.labelRect(l, icon: nil, at: DrawMetrics.labelAnchor(for: it, bounds: bounds))]
+                return [DrawMetrics.labelRect(l, icon: nil, at: DrawMetrics.labelAnchor(for: it, bounds: bounds), in: bounds)]
             }
             return []
         }

@@ -1,4 +1,5 @@
 import AppKit
+import FreefallCore
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
@@ -56,12 +57,61 @@ struct PillFrameKey: PreferenceKey {
     }
 }
 
+/// A panel is anchored in Quartz points. Use its measured size, including
+/// localized action buttons. Non-owning displays never overwrite its hit area.
+struct OverlayPlacement: Layout {
+    let center: CGPoint
+    let visible: CGRect
+
+    static func owner(of point: CGPoint, among screens: [CGRect]) -> CGRect? {
+        if let exact = screens.first(where: { $0.contains(point) }) { return exact }
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(max(0, frame.minX - point.x, point.x - frame.maxX), max(0, frame.minY - point.y, point.y - frame.maxY))
+        }
+        return screens.min { distance($0) < distance($1) }
+    }
+
+    static func controls(_ panel: CGSize, center: CGPoint, visible: CGRect) -> CGRect {
+        let safe = visible.insetBy(dx: 10, dy: 10)
+        let below = center.y + Theme.Buddy.pillGap
+        let above = center.y - Theme.Buddy.pillGap - panel.height
+        let x = max(safe.minX, min(center.x - panel.width / 2, safe.maxX - panel.width))
+        let preferred = below + panel.height <= safe.maxY ? below : above
+        let y = max(safe.minY, min(preferred, safe.maxY - panel.height))
+        return CGRect(x: x, y: y, width: panel.width, height: panel.height)
+    }
+
+    static func caption(_ panel: CGSize, center: CGPoint, visible: CGRect) -> CGRect {
+        let safe = visible.insetBy(dx: 9, dy: 9)
+        let avail = safe.maxX - center.x
+        let preferred = avail >= panel.width + 21 ? center.x + 21 : center.x - 21 - panel.width
+        let x = max(safe.minX, min(preferred, safe.maxX - panel.width))
+        let y = max(safe.minY, min(center.y - panel.height / 2, safe.maxY - panel.height))
+        return CGRect(x: x, y: y, width: panel.width, height: panel.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            let rect = Self.controls(size, center: center, visible: visible)
+            view.place(at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(size))
+        }
+    }
+}
+
 /// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    var safeRect: CGRect? = nil
+    var displays: [CGRect] = []
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
@@ -69,61 +119,82 @@ struct OverlayRootView: View {
         let pose = model.pose
         let tip = local(pose.tip)
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let screen = CGRect(origin: .zero, size: size)
+        let safe = safeRect ?? screen
+        let global = CGRect(origin: origin, size: size)
+        let onThisScreen = displays.isEmpty ? screen.contains(tip) : OverlayPlacement.owner(of: pose.tip, among: displays) == global
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
             if !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                    var previous: CGPoint?
+                    for dot in pose.trail {
+                        let at = local(dot.point)
+                        ctx.opacity = dot.alpha
+                        if let last = previous {
+                            var line = Path()
+                            line.move(to: last)
+                            line.addLine(to: at)
+                            ctx.stroke(line, with: .linearGradient(Gradient(colors: [Theme.Palette.cyan, Theme.Palette.indigo]),
+                                                                  startPoint: last, endPoint: at),
+                                       style: StrokeStyle(lineWidth: max(0.5, dot.size * 0.54), lineCap: .round))
+                        }
+                        previous = at
+                    }
+                }.allowsHitTesting(false)
+            }
+            if let ripple = model.ripple, !Theme.Motion.reduce {
+                let progress = min(1, max(0, (pose.time - ripple.time) / 0.54))
+                ZStack {
+                    Circle().fill(Theme.Palette.sky.opacity(0.13))
+                    Circle().stroke(Theme.Palette.sky, lineWidth: 1.6)
+                    Circle().trim(from: 0.54, to: 0.93).stroke(Theme.Palette.cyan, lineWidth: 2.3)
+                }.frame(width: 27, height: 27)
+                    .scaleEffect(0.28 + 1.44 * progress)
+                    .opacity(0.82 * (1 - progress))
+                    .position(local(ripple.point)).allowsHitTesting(false)
+            }
+            if model.visible && screen.insetBy(dx: -30, dy: -30).contains(tip) {
+                GuidePointer(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                             burst: model.burstStart.map { pose.time - $0 })
+                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
+                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
+                    .position(x: tip.x + 11 + pose.shake, y: tip.y + 11)
+                    .allowsHitTesting(false)
+            }
+            if onThisScreen {
+                if model.visible, let bubble = model.bubble, model.confirm == nil {
+                    let area = OverlayPlacement.caption(CGSize(width: 234, height: 130), center: center, visible: safe)
+                    let right = area.midX >= center.x
+                    VoiceCaption(bubble: bubble, time: pose.time, tailOnLeft: right)
+                        .frame(width: area.width, height: area.height, alignment: right ? .leading : .trailing)
+                        .position(x: area.midX, y: area.midY).allowsHitTesting(false)
+                }
+                // Hiding the decorative pointer never hides a pending decision.
+                if model.visible || model.confirm != nil {
+                    OverlayPlacement(center: center, visible: safe) {
+                        PillContent(model: model, time: pose.time, room: safe.width)
+                            .background(GeometryReader { g in
+                                Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                            })
                     }
                 }
-                .allowsHitTesting(false)
-            }
-            if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
-                    .position(local(r.point))
-                    .allowsHitTesting(false)
-            }
-            if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
-                if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
-                        .allowsHitTesting(false)
-                }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
             }
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
-        .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
+        .onPreferenceChange(PillFrameKey.self) { rect in
+            let owns = CGRect(origin: origin, size: size)
+            if rect.isNull || rect.isEmpty {
+                if let current = model.pillRect, owns.contains(CGPoint(x: current.midX, y: current.midY)) {
+                    model.pillRect = nil
+                }
+            } else {
+                model.pillRect = rect.offsetBy(dx: origin.x, dy: origin.y)
+            }
         }
-        .accessibilityHidden(model.confirm == nil)
+        .accessibilityHidden(model.confirm == nil && model.state == .idle)
     }
 }
 
@@ -148,10 +219,10 @@ struct InkLayer: View {
                 }
                 switch ink.shape {
                 case "circle":
-                    c.stroke(Path(ellipseIn: r), with: .color(ink.color), lineWidth: 3)
+                    c.stroke(Path(ellipseIn: r), with: .color(ink.color), lineWidth: 2.5)
                 case "highlight":
-                    let p = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 6)
-                    c.fill(p, with: .color(ink.color.opacity(0.14)))
+                    let p = Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 10)
+                    c.fill(p, with: .color(ink.color.opacity(0.085)))
                     c.stroke(p, with: .color(ink.color), lineWidth: 2.5)
                 case "arrow":
                     guard let e = ink.end else { continue }
@@ -162,8 +233,8 @@ struct InkLayer: View {
                     c.draw(c.resolve(Text(ink.text ?? "").font(Theme.Typography.headline).foregroundColor(ink.color)),
                            at: CGPoint(x: r.midX, y: r.midY))
                 default:  // rect (inspect)
-                    c.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(ink.color),
-                             style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    c.stroke(Path(roundedRect: r, cornerRadius: 10), with: .color(ink.color),
+                             style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [10, 5]))
                 }
             }
         }
@@ -171,14 +242,17 @@ struct InkLayer: View {
     }
 
     static func arrow(_ c: inout GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color) {
-        let angle = atan2(b.y - a.y, b.x - a.x), head: CGFloat = 14
+        let angle = atan2(b.y - a.y, b.x - a.x), head: CGFloat = min(15, hypot(b.y-a.y, b.x-a.x)*0.62)
         var line = Path()
         line.move(to: a)
         line.addLine(to: CGPoint(x: b.x - cos(angle) * head * 0.6, y: b.y - sin(angle) * head * 0.6))
-        c.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+        c.stroke(line, with: .color(Theme.Palette.midnight.opacity(0.25)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        c.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+        c.fill(Path(ellipseIn: CGRect(x: a.x - 3.5, y: a.y - 3.5, width: 7, height: 7)), with: .color(color))
         var tip = Path()
         tip.move(to: b)
         tip.addLine(to: CGPoint(x: b.x - cos(angle - .pi / 7) * head, y: b.y - sin(angle - .pi / 7) * head))
+        tip.addLine(to: CGPoint(x: b.x - cos(angle) * head * 0.67, y: b.y - sin(angle) * head * 0.67))
         tip.addLine(to: CGPoint(x: b.x - cos(angle + .pi / 7) * head, y: b.y - sin(angle + .pi / 7) * head))
         tip.closeSubpath()
         c.fill(tip, with: .color(color))
@@ -187,15 +261,18 @@ struct InkLayer: View {
     /// A bubble below the target (above it near the bottom edge), kept on screen.
     static func label(_ c: inout GraphicsContext, _ text: String, near r: CGRect, size: CGSize, color: Color) {
         guard !text.isEmpty else { return }
-        let t = c.resolve(Text(text).font(Theme.Typography.headline).foregroundColor(.white))
-        let m = t.measure(in: CGSize(width: 280, height: 60))
-        let w = m.width + 20, h = m.height + 10
+        let t = c.resolve(Text(text).font(Theme.Typography.label).foregroundColor(Theme.Palette.ink))
+        let m = t.measure(in: CGSize(width: 280, height: 80))
+        let w = m.width + 40, h = m.height + 16
         let below = r.maxY + 10 + h < size.height
         let x = min(max(8, r.midX - w / 2), size.width - w - 8)
-        let y = below ? r.maxY + 10 : r.minY - 10 - h
+        let y = max(8, below ? r.maxY + 10 : r.minY - 10 - h)
         let box = CGRect(x: x, y: y, width: w, height: h)
-        c.fill(Path(roundedRect: box, cornerRadius: h / 2), with: .color(color))
-        c.draw(t, in: box.insetBy(dx: 10, dy: 5))
+        let panel = Path(roundedRect: box, cornerRadius: 10)
+        c.fill(panel, with: .color(Theme.Palette.surface))
+        c.stroke(panel, with: .color(Theme.Palette.hairlineStrong), lineWidth: 1)
+        DrawRenderer.mark(at: CGPoint(x: x + 16, y: box.midY), disc: color, ink: .white, in: &c)
+        c.draw(t, in: CGRect(x: x + 29, y: y + 8, width: m.width + 1, height: m.height))
     }
 }
 
@@ -203,14 +280,15 @@ struct InkLayer: View {
 struct PillContent: View {
     @ObservedObject var model: BuddyModel
     let time: Double
+    var room: CGFloat = 620
     var body: some View {
         Group {
             if let c = model.confirm {
-                ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
+                DecisionBar(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil, availableWidth: room,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
             } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
+                ActivityBadge(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)
@@ -269,15 +347,23 @@ public final class OverlayController {
     public var windowNumbers: [Int] { panels.map(\.windowNumber) }
 
     func rebuild() {
+        model.pillRect = nil
         for p in panels {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
         }
-        panels = NSScreen.screens.map { screen in
+        let screens = NSScreen.screens
+        let frames = screens.map { screen in
+            CGDisplayBounds((screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID())
+        }
+        panels = screens.map { screen in
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let visible = screen.visibleFrame
+            let safe = CGRect(x: visible.minX - screen.frame.minX, y: screen.frame.maxY - visible.maxY,
+                              width: visible.width, height: visible.height)
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size, safeRect: safe, displays: frames))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
@@ -295,8 +381,9 @@ public final class OverlayController {
         // treats it as a window on top even while the panel lets clicks through.
         OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
         let overPill = pill?.contains(pointer) ?? false
-        for p in panels where p.ignoresMouseEvents == overPill {
-            p.ignoresMouseEvents = !overPill
+        for panel in panels {
+            let take = overPill && CGDisplayBounds(panel.displayID).contains(pointer)
+            if panel.ignoresMouseEvents == take { panel.ignoresMouseEvents = !take }
         }
     }
 }

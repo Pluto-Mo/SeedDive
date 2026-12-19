@@ -2,21 +2,14 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Menu-bar popover: ask, pick a mode, watch the steps. Width 360.
+/// Shared by the menu bar and the fallback window on displays with a notch.
 struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
-    /// The tallest the box may be on the screen it opens on
-    /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
     @ViewState private var activityHeight: CGFloat = 0
-    @FocusState var askFocused: Bool
 
-    /// The controller for the popover or the floating window. AppKit places
-    /// the popover from the view's size when the controller is attached, so
-    /// the measured size is set first: a size that changed after placing
-    /// pushed the box past the screen edge or under the menu bar (#854, #1007).
     func makeController() -> NSHostingController<PopoverView> {
         let host = NSHostingController(rootView: self)
         host.sizingOptions = [.preferredContentSize]
@@ -24,362 +17,279 @@ struct PopoverView: View {
         return host
     }
 
+    var statusText: (String, Color) {
+        switch state.status {
+        case .off: return ("Not connected", P.ink3)
+        case .connecting: return ("Connecting", P.hold)
+        case .unreachable: return ("Not reachable", P.danger)
+        case .connected:
+            if let warning = state.menuBarMicWarning { return (warning, P.danger) }
+            let s = state.menuBarActivity.displayLabel
+            return s == .idle ? ("Ready", P.success) : (s.word, s.dot)
+        }
+    }
+
+    private var statusLabel: String {
+        switch state.status {
+        case .off: return tr("未连接", statusText.0)
+        case .connecting: return tr("正在连接", statusText.0)
+        case .unreachable: return tr("连接中断", statusText.0)
+        case .connected:
+            if state.menuBarMicWarning != nil { return tr("未收到声音", statusText.0) }
+            if state.usesArk && !state.arkFrameReady { return tr("等待画面", "Waiting for screen") }
+            return state.menuBarActivity.displayLabel.localizedWord
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-            if let note = state.brainNote, state.status != .connected {
-                brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                if state.status == .connected { sending }
+                CommandComposer(state: state)
+                HStack(spacing: 6) {
+                    SeedKeycap(text: state.companion.talk.display, small: true)
+                    Text(tr("按住说话", "Hold to talk")).font(T.caption)
+                        .accessibilityLabel(tr("按住 \(state.companion.talk.words) 说话", "Hold \(state.companion.talk.words) to talk"))
+                    Spacer()
+                    if state.usesArk {
+                        Button { state.revealBar() } label: {
+                            Label(tr("打开浮窗", "Float controls"), systemImage: "rectangle.on.rectangle")
+                        }.buttonStyle(SeedActionLink())
+                    } else {
+                        Text(tr("试试「向下滚动」", "Try “scroll down”")).font(T.caption)
+                            .help(Freefall.instantExamples.joined(separator: ", "))
+                    }
+                }.foregroundStyle(P.ink2)
+                VStack(alignment: .leading, spacing: 7) {
+                    ModeRail(mode: $state.mode, driveAllowed: state.driveConsent,
+                             lockedAction: { state.settingsPane = .safety; openSettings() }, compact: true)
+                    Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
+                         ? tr("离线体验只展示计划，不会点击或输入。", "Demo previews actions without sending input.")
+                         : state.effectiveMode.note)
+                        .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if state.status == .connected {
-                sending.padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if let offer = state.modelOffer {
-                modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if state.usesArk {
-                Button("打开豆包浮窗") { state.revealBar() }.buttonStyle(.plain).padding(.bottom, 8)
-            }
-            askField.padding(.horizontal, 14)
-            talkHint.padding(.horizontal, 14).padding(.top, 6)
-            if let note = state.talkMovedNote ?? state.shortcutNote {
-                shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
-            }
-            if let note = state.updateNote {
-                updateNotice(note).padding(.horizontal, 14).padding(.top, 6)
-            }
-            mode.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+            .padding(16)
+            .background(LinearGradient(colors: [P.tint.opacity(0.66), P.surface, P.surface],
+                                       startPoint: .topLeading, endPoint: .bottom))
+            Rectangle().fill(P.hairline).frame(height: 1)
             if maximumHeight != nil {
-                // Its natural height until the screen runs out; then only the
-                // answer, the steps and Recent scroll, and the controls stay.
                 ScrollView {
                     activity.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { activityHeight = $0 }
                 }
                 .frame(idealHeight: activityHeight, maxHeight: activityHeight)
                 .scrollBounceBehavior(.basedOnSize)
-            } else {
-                activity
-            }
-            Divider().overlay(P.hairline)
-            footer.padding(.horizontal, 14).padding(.vertical, 9)
+            } else { activity }
+            Rectangle().fill(P.hairline).frame(height: 1)
+            footer
         }
-        .frame(width: 360)
-        .frame(maxHeight: maximumHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
+        .frame(width: 360).frame(maxHeight: maximumHeight).fixedSize(horizontal: false, vertical: true)
+        .font(T.body).foregroundStyle(P.ink).tint(P.accent).background(P.surface)
+    }
+
+    private var header: some View {
+        HStack(spacing: 7) {
+            SeedWordmark(size: 19)
+            Spacer()
+            if state.current != nil || state.listening || state.live { StopControl(action: state.stop) }
+            else { StatusTag(text: statusLabel, color: statusText.1) }
+            Button(action: openSettings) { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(SeedIconButton())
+                .accessibilityLabel(tr("设置", "Settings"))
+        }
+    }
+
+    private var sending: some View {
+        Button { state.settingsPane = .privacy; openSettings() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: state.captureMode == .app ? "macwindow" : "display")
+                Text(state.sendingText).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 1)
+                Image(systemName: "chevron.right").font(.system(size: 10))
+            }.font(T.callout).foregroundStyle(P.ink2).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(state.sendingText)
     }
 
     private var activity: some View {
-        VStack(spacing: 0) {
-            if let a = state.answer {
-                Divider().overlay(P.hairline)
-                answerCard(a).padding(14)
+        VStack(alignment: .leading, spacing: 12) {
+            if state.status != .connected, let note = state.brainNote {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "wifi.exclamationmark").foregroundStyle(P.danger)
+                    Text(note).font(T.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Spacer(minLength: 0)
+                    if case .unreachable = state.status {
+                        Button(tr("重试", "Retry")) { state.connect() }.buttonStyle(SeedActionLink())
+                    }
+                }
             }
-            if let t = state.current {
-                Divider().overlay(P.hairline)
-                now(t).padding(14)
+            if let offer = state.modelOffer { modelOffer(offer) }
+            if let note = state.talkMovedNote ?? state.shortcutNote {
+                notice(note, symbol: "keyboard") {
+                    if state.talkMovedNote != nil {
+                        Button(tr("知道了", "OK")) { state.talkMovedNote = nil }.buttonStyle(SeedActionLink())
+                    } else {
+                        Button(tr("更改", "Change")) { state.settingsPane = .shortcuts; openSettings() }.buttonStyle(SeedActionLink())
+                    }
+                }
             }
-            Divider().overlay(P.hairline)
-            recent.padding(14)
+            if let note = state.updateNote {
+                notice(note, symbol: "arrow.down.circle") {
+                    Button(tr("查看", "View")) { state.openUpdate() }.buttonStyle(SeedActionLink())
+                    Button(tr("稍后", "Later")) { state.updateNote = nil }.buttonStyle(SeedActionLink())
+                }
+            }
+            liveToggle
+            if let answer = state.answer { answerCard(answer) }
+            if let task = state.current { now(task) }
+            recent
         }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(P.surfaceSunken)
     }
 
-    var statusText: (String, Color) {
-        switch state.status {
-        case .off: return ("Not connected", P.ink3)
-        case .connecting: return ("Connecting", P.hold)
-        case .unreachable: return ("Not reachable", P.cutaway)
-        case .connected:
-            if let warning = state.menuBarMicWarning { return (warning, P.cutaway) }
-            let s = state.menuBarActivity.displayLabel
-            return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
-        }
-    }
-
-    /// Why the brain is not there, in plain words, with a retry.
-    func brainProblem(_ note: String) -> some View {
-        let failed: Bool = { if case .unreachable = state.status { return true }; return false }()
-        return HStack(alignment: .top, spacing: 8) {
-            if failed {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(P.cutaway)
-            } else {
-                ProgressView().controlSize(.mini)
-            }
-            Text(note).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+    private func notice<Trailing: View>(_ text: String, symbol: String,
+                                       @ViewBuilder actions: () -> Trailing) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: symbol).foregroundStyle(P.hold)
+            Text(text).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
-        }
-        .accessibilityElement(children: .combine)
+            actions()
+        }.accessibilityElement(children: .contain)
     }
 
-    /// The selected model cannot do real work (the Demo model, or no key):
-    /// say so plainly and offer one click to a model that can.
-    func modelOffer(_ offer: ModelChoice.Offer) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(P.hold)
-                Text(offer.note).font(T.callout).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
+    private func modelOffer(_ offer: ModelChoice.Offer) -> some View {
+        let demo = BrainLaunch.provider(named: state.provider).scripted
+        let reason = demo ? "离线体验只展示操作计划，不会点击或输入。" : "\(state.provider) 需要先配置密钥。"
+        let next = offer.provider == ChatGPTPlan.providerName ? "可使用本机已登录的 ChatGPT 订阅。"
+            : offer.provider.map { "已在本机保存 \($0) 密钥。" } ?? "可在模型设置中选择服务。"
+        let action = offer.provider == ChatGPTPlan.providerName ? "使用 ChatGPT 订阅"
+            : offer.provider.map { "使用 \($0)" } ?? "配置模型"
+        return VStack(alignment: .leading, spacing: 9) {
+            Label(tr(reason + next, offer.note), systemImage: "info.circle").font(T.callout)
+                .fixedSize(horizontal: false, vertical: true).foregroundStyle(P.ink)
             HStack(spacing: 10) {
-                Button(offer.title) { if !state.acceptModelOffer() { openSettings() } }.buttonStyle(PrimaryButton())
+                Button(tr(action, offer.title)) {
+                    if !state.acceptModelOffer() { state.settingsPane = .models; openSettings() }
+                }.buttonStyle(SeedPrimaryButton())
                 if offer.provider != nil {
-                    Button("Other models") { openSettings() }.buttonStyle(LinkButton())
+                    Button(tr("其他模型", "Other models")) {
+                        state.settingsPane = .models; openSettings()
+                    }.buttonStyle(SeedActionLink())
                 }
             }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hold.opacity(0.6), lineWidth: 1))
-        .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).seedSurface(fill: P.warning)
+            .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
     }
 
-    /// What streams, and to whom, while connected.
-    var sending: some View {
-        HStack(spacing: 6) {
-            Circle().fill(P.canopy).frame(width: 6, height: 6)
-            Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).lineLimit(2)
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    var header: some View {
-        HStack(spacing: 8) {
-            DropMark(size: 16)
-            Text("Freefall").font(T.headline).foregroundStyle(P.ink)
-            Spacer()
-            HStack(spacing: 5) {
-                Circle().fill(statusText.1).frame(width: 6, height: 6)
-                Text(statusText.0).font(T.caption).foregroundStyle(P.ink2)
-            }
-            .accessibilityElement(children: .combine)
-            Button(action: openSettings) {
-                Image(systemName: "gearshape").font(.system(size: 13)).foregroundStyle(P.ink2).frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
-        }
-    }
-
-    var askField: some View {
-        HStack(spacing: 8) {
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
-                ZStack {
-                    Circle().fill(state.listening ? P.canopy : Color.clear)
-                    Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
-                    Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.listening ? .white : P.canopy)
+    private var liveToggle: some View {
+        Toggle(isOn: Binding(get: { state.live }, set: { state.setLive($0) })) {
+            HStack(spacing: 9) {
+                Image(systemName: "waveform").font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(state.live ? P.success : P.accent)
+                    .frame(width: 31, height: 31).background(state.live ? P.positive : P.tint, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tr("连续语音", "Hands-free voice")).font(T.headline)
+                    Text(state.live ? (state.liveDetail ?? statusLabel) : state.usesDoubaoLive
+                         ? tr("豆包 Seed 按句识别", "Doubao Seed, one phrase at a time")
+                         : tr("实时收音，持续共享画面", "Stream audio and screen together"))
+                        .font(T.caption).foregroundStyle(P.ink2).lineLimit(2)
                 }
-                .frame(width: 28, height: 28)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Freefall to do something", text: $state.draft)
-                .textFieldStyle(.plain)
-                .font(T.body)
-                .foregroundStyle(P.ink)
-                .focused($askFocused)
-                .onSubmit { state.ask(state.draft) }
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 8)
-        .frame(height: 40)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy.opacity(0.6) : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
+        }.toggleStyle(SeedSwitch()).accessibilityLabel(tr("连续语音", "Live mode"))
     }
 
-    /// The talk shortcut, in words, right under the field (users asked for a
-    /// shortcut that already existed), plus the instant commands.
-    var talkHint: some View {
-        HStack(spacing: 6) {
-            Text("Hold").font(T.caption).foregroundStyle(P.ink2)
-            Keycap(text: state.companion.talk.display)
-            Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
-            Spacer(minLength: 4)
-            Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
-                .help("Instant commands need no model: " + Freefall.instantExamples.joined(separator: ", "))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Talk shortcut: hold \(state.companion.talk.words), from any app")
-    }
-
-    /// Under the talk hint: the shortcut was changed for this Mac, or the
-    /// chosen one is held by macOS or another app (also in Settings > Shortcuts).
-    func shortcutNotice(_ note: String, dismissable: Bool) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "keyboard").font(.system(size: 10)).foregroundStyle(P.hold)
-            Text(note).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if dismissable {
-                Button("OK") { state.talkMovedNote = nil }.buttonStyle(LinkButton())
-            } else {
-                Button("Change") { openSettings() }.buttonStyle(LinkButton())
+    private func answerCard(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label(state.answerIsProblem ? tr("遇到问题", "What happened") : tr("回答", "Answer"),
+                      systemImage: state.answerIsProblem ? "exclamationmark.circle" : "text.quote")
+                    .font(T.headline).foregroundStyle(state.answerIsProblem ? P.danger : P.accent)
+                Spacer()
+                Button { state.answer = nil } label: { Image(systemName: "xmark") }
+                    .buttonStyle(SeedIconButton(size: 28)).accessibilityLabel(tr("关闭", "Dismiss"))
             }
-        }
-    }
-
-    /// The opt-in daily check found a newer release: it only tells, the user downloads.
-    func updateNotice(_ note: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "arrow.down.circle").font(.system(size: 10)).foregroundStyle(P.sky)
-            Text(note).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Download…") { state.openUpdate() }.buttonStyle(LinkButton())
-            Button("Later") { state.updateNote = nil }.buttonStyle(LinkButton())
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// Live: always-on voice + screen session (README: Live mode).
-    var liveToggle: some View {
-        HStack(spacing: 8) {
-            Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching")
-                     : (state.usesDoubaoLive ? "Doubao · speak, then pause" : "Talk while it watches and acts"))
-                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
-                .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                .accessibilityLabel("Live mode")
-        }
-    }
-
-    var mode: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            liveToggle.padding(.bottom, 3)
-            ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
-            Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
-                 ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
-                 : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
-                .animation(Theme.Motion.snappy, value: state.mode)
-        }
-    }
-
-    /// The latest answer in words: copy it, or type it into the field you were in.
-    func answerCard(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(text: state.answerIsProblem ? "What happened" : "Answer",
-                          trailing: AnyView(Button("Dismiss") { state.answer = nil }.buttonStyle(LinkButton())))
-            Text(text).font(T.body).foregroundStyle(P.ink).lineLimit(6).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 8) {
-                Button("Copy") { state.copyAnswer() }.buttonStyle(SecondaryButton())
-                if !state.answerIsProblem {  // an error is for reading, never for typing into an app
-                    Button("Insert") { state.insertAnswer() }.buttonStyle(SecondaryButton())
-                        .help("Types the answer into the field you were in, through the safety checks, in the current mode.")
-                } else {
-                    Button("Copy a report") { state.copyReport() }.buttonStyle(SecondaryButton())
+            Text(text).font(T.body).lineSpacing(3).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button(tr("复制", "Copy")) { state.copyAnswer() }.buttonStyle(SeedSecondaryButton())
+                if state.answerIsProblem {
+                    Button(tr("复制诊断报告", "Copy a report")) { state.copyReport() }.buttonStyle(SeedSecondaryButton())
                         .help(DiagnosticReport.contents)
+                } else {
+                    Button(tr("插入", "Insert")) { state.insertAnswer() }.buttonStyle(SeedSecondaryButton())
+                        .help(tr("在当前模式和安全检查下输入到之前的编辑框。", "Types into the previously focused field with safety checks."))
                 }
                 Spacer()
                 if let note = state.answerNote { Text(note).font(T.caption).foregroundStyle(P.ink2) }
             }
-        }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        }.padding(12).seedSurface()
     }
 
-    func now(_ t: TaskRecord) -> some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
-            VStack(alignment: .leading, spacing: 8) {
-                SectionHeader(text: "Now")
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text(t.title).font(T.headline).foregroundStyle(P.ink).lineLimit(1)
-                        Spacer()
-                        Text(elapsed(t.duration ?? 0)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                        Button { state.stop() } label: {
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(P.cutaway).frame(width: 7, height: 7)
-                                Text("Stop").font(T.label).foregroundStyle(P.ink)
-                            }
-                            .padding(.horizontal, 7).frame(height: 22)
-                            .background(Capsule().fill(P.surface))
-                            .overlay(Capsule().stroke(P.hairlineStrong, lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Stop task")
-                    }
-                    .padding(.bottom, 8)
-                    ZStack(alignment: .topLeading) {
-                        Rectangle().fill(P.hairlineStrong).frame(width: 1).padding(.leading, 7.5).padding(.vertical, 8)
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(t.steps) { s in
-                                stepRow(s, time: ctx.date.timeIntervalSinceReferenceDate)
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                            }
-                        }
-                    }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
-                .animation(Theme.Motion.soft, value: t.steps)
-            }
-        }
-    }
-
-    func stepRow(_ s: Step, time: Double) -> some View {
-        HStack(spacing: 8) {
-            StepGlyph(status: s.status, time: time).background(Circle().fill(P.surfaceSunken))
-            Text(s.text).font(s.status == .active || s.status == .waiting ? T.headline : T.body)
-                .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
-            Spacer()
-            if s.status == .waiting {
-                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.hold)
-            } else if s.totalMs > 0 {
-                Text(String(format: "%.1f s", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
-            }
-        }
-        .frame(height: 24)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue("\(s.status.rawValue), \(String(format: "%.1f", s.totalMs / 1000)) seconds")
-    }
-
-    var recent: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(text: "Recent", trailing: AnyView(Button("See all", action: openHistory).buttonStyle(LinkButton())))
-            if state.recent.isEmpty {
-                Text("Nothing yet. Ask for something above.").font(T.callout).foregroundStyle(P.ink2).frame(height: 26)
-            }
-            ForEach(state.recent) { t in
-                HStack(spacing: 8) {
-                    StepGlyph(status: t.historyStatus.glyph)
-                    Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1).truncationMode(.middle)
+    private func now(_ task: TaskRecord) -> some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { tick in
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    StatusTag(text: statusLabel, color: statusText.1)
                     Spacer()
-                    Text(t.duration.map(formatDuration) ?? "—").font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
-                    Text(ago(t.started)).font(T.caption).foregroundStyle(P.ink3).frame(width: 34, alignment: .trailing)
+                    Text(elapsed(task.duration ?? 0)).font(T.mono).foregroundStyle(P.ink3)
                 }
-                .frame(height: 26)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(t.historyStatus.label)
+                Text(task.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                ForEach(task.steps) { step in
+                    HStack(spacing: 8) {
+                        ActionGlyph(status: step.status, time: tick.date.timeIntervalSinceReferenceDate)
+                        Text(step.text).font(T.callout).lineLimit(2).foregroundStyle(step.status == .todo ? P.ink3 : P.ink)
+                        Spacer(minLength: 2)
+                        if step.status == .waiting { Text(tr("待确认", "Waiting")).foregroundStyle(P.hold).font(T.caption) }
+                        else if step.totalMs > 0 { Text(formatDuration(step.totalMs / 1000)).font(T.mono).foregroundStyle(P.ink3) }
+                    }.frame(minHeight: 21).accessibilityElement(children: .combine)
+                        .accessibilityValue(step.status.rawValue)
+                }
+            }.padding(13).frame(maxWidth: .infinity, alignment: .leading).seedSurface()
+        }
+    }
+
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionTitle(text: tr("最近任务", "Recent tasks"), trailing:
+                AnyView(Button(tr("全部记录", "See all"), action: openHistory).buttonStyle(SeedActionLink())))
+            if state.recent.isEmpty {
+                Text(tr("完成第一次预演后，这里会保留执行步骤。", "Your first preview will appear here."))
+                    .font(T.callout).foregroundStyle(P.ink2).padding(.vertical, 6)
+            }
+            ForEach(state.recent) { task in
+                HStack(spacing: 8) {
+                    ActionGlyph(status: task.historyStatus.glyph)
+                    Text(task.title).font(T.callout).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 2)
+                    Text(task.duration.map(formatDuration) ?? "—").font(T.mono).foregroundStyle(P.ink3)
+                    Text(ago(task.started)).font(T.caption).foregroundStyle(P.ink3)
+                }.frame(height: 22).accessibilityElement(children: .combine).accessibilityValue(task.statusTitle)
             }
         }
     }
 
-    var footer: some View {
-        HStack(spacing: 14) {
-            Button("History", action: openHistory).buttonStyle(LinkButton())
-            Button("Settings", action: openSettings).buttonStyle(LinkButton())
+    private var footer: some View {
+        HStack(spacing: 15) {
+            Button(action: openHistory) {
+                Label(tr("历史", "History"), systemImage: "clock.arrow.circlepath")
+            }.buttonStyle(SeedActionLink(color: P.ink2))
+            Button(action: openSettings) {
+                Label(tr("设置", "Settings"), systemImage: "gearshape")
+            }.buttonStyle(SeedActionLink(color: P.ink2))
             Spacer()
-            Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
+            Button { NSApp.terminate(nil) } label: {
+                Label(tr("退出", "Quit"), systemImage: "power")
+            }.buttonStyle(SeedActionLink(color: P.ink2))
         }
+        .padding(.horizontal, 17).frame(height: 42)
     }
 
     func elapsed(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
-
     func ago(_ d: Date) -> String {
         let s = Date().timeIntervalSince(d)
-        if s < 3600 { return "\(max(1, Int(s / 60))) m" }
-        if s < 86400 { return "\(Int(s / 3600)) h" }
-        let f = DateFormatter()
-        f.dateFormat = "EEE"
-        return f.string(from: d)
+        if s < 3600 { return tr("\(max(1, Int(s / 60))) 分前", "\(max(1, Int(s / 60))) m") }
+        if s < 86400 { return tr("\(Int(s / 3600)) 小时前", "\(Int(s / 3600)) h") }
+        return d.formatted(.dateTime.month().day())
     }
 }

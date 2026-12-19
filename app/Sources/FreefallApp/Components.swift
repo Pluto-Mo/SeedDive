@@ -5,189 +5,289 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
-struct DropMark: View {
-    var size: CGFloat = 16
-    var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
-struct Keycap: View {
+struct SeedKeycap: View {
     let text: String
     var lit = false
+    var small = false
     var body: some View {
         Text(text)
-            .font(T.mono)
-            .foregroundStyle(P.ink2)
-            .padding(.horizontal, 6)
-            .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
-    }
-}
-
-/// Dry-run | Background | Drive | Guide, styled like the mock (white selected segment on a sunken track).
-struct ModeSegments: View {
-    @Binding var mode: InputMode
-    var driveAllowed: Bool
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(InputMode.allCases, id: \.self) { m in
-                let disabled = m == .drive && !driveAllowed
-                Button { if !disabled { mode = m } } label: {
-                    Text(m.title)
-                        .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : P.ink)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 24)
-                        .background {
-                            if mode == m {
-                                RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
-                                    .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
-                .accessibilityLabel(m.title)
-                .accessibilityAddTraits(mode == m ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
-        .animation(Theme.Motion.snappy, value: mode)
+            .font(.system(size: small ? 10 : 11.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(lit ? P.accent : P.ink2)
+            .padding(.horizontal, small ? 5 : 7)
+            .frame(minHeight: small ? 18 : 22)
+            .background(lit ? P.tint : P.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.keycap))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.keycap)
+                .stroke(lit ? P.accent : P.hairlineStrong, lineWidth: 0.8))
+            .shadow(color: P.shadow, radius: 0.4, y: 1)
+            .fixedSize()
     }
 }
 
 extension InputMode {
     var title: String {
         switch self {
-        case .dryRun: return "Dry-run"
-        case .background: return "Background"
-        case .drive: return "Drive"
-        case .guide: return "Guide"
+        case .dryRun: return tr("预演", "Dry run")
+        case .background: return tr("后台", "Background")
+        case .drive: return tr("前台", "Drive")
+        case .guide: return tr("指导", "Guide")
         }
     }
     var note: String {
         switch self {
-        case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Acts in your apps while you keep working. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
-        case .guide: return "Explains, points and draws. You do the clicking; it never acts."
+        case .dryRun: return tr("先看模拟步骤，不会实际点击或输入。", "Preview the steps without sending input.")
+        case .background: return tr("在共享应用内操作，鼠标留给你。", "Acts in the shared app without moving your pointer.")
+        case .drive: return tr("使用实际键鼠，你可以随时移动鼠标接管。", "Uses real input. Move the pointer to take over.")
+        case .guide: return tr("只做说明和标注，点击由你完成。", "Shows where to go. You do the clicking.")
+        }
+    }
+    var icon: String {
+        switch self {
+        case .dryRun: return "play.rectangle"
+        case .background: return "square.on.square"
+        case .drive: return "cursorarrow"
+        case .guide: return "scope"
         }
     }
 }
 
-/// 16 pt status glyph for a step or task.
-struct StepGlyph: View {
-    let status: Step.Status
-    var time: Double = 0
+/// The same four modes appear on the floating command strip, popover and Settings.
+struct ModeRail: View {
+    @Binding var mode: InputMode
+    var driveAllowed: Bool
+    var lockedAction: (() -> Void)? = nil
+    var compact = false
+    @ViewState private var hovered: InputMode?
+
     var body: some View {
-        ZStack {
-            switch status {
-            case .done:
-                Circle().fill(P.canopySoft)
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
-            case .active:
-                Circle().fill(P.canopySoft)
-                Circle().fill(P.canopy).frame(width: 6, height: 6)
-                    .opacity(Theme.Motion.reduce ? 1 : 0.5 + 0.5 * cos(time * 4))
-            case .waiting:
-                Circle().stroke(P.hold, lineWidth: 2).padding(2)
-            case .todo:
-                Circle().stroke(P.ink3, lineWidth: 1).padding(1.5)
-            case .failed:
-                Circle().fill(P.cutaway.opacity(0.14))
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.cutaway)
+        HStack(spacing: 3) {
+            ForEach(InputMode.allCases, id: \.self) { m in
+                let locked = m == .drive && !driveAllowed
+                let active = mode == m && !locked
+                Button {
+                    if locked { lockedAction?() }
+                    else if mode != m { mode = m }
+                } label: {
+                    HStack(spacing: compact ? 4 : 6) {
+                        if SeedLanguage.chinese || !compact || locked {
+                            Image(systemName: locked ? "lock" : m.icon)
+                                .font(.system(size: compact ? 11 : 12, weight: .medium))
+                        }
+                        Text(m.title).font(.system(size: compact ? 11.5 : 12.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.82)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: compact ? 28 : 32)
+                    .foregroundStyle(active ? P.accent : locked ? P.ink3 : P.ink2)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
+                        if active {
+                            shape.fill(P.surface).shadow(color: P.shadow, radius: 2.5, y: 1)
+                            shape.stroke(P.accent.opacity(0.20), lineWidth: 0.8)
+                        } else if hovered == m { shape.fill(P.surface.opacity(0.62)) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(locked && lockedAction == nil)
+                .onHover { hovered = $0 ? m : nil }
+                .help(locked ? tr("请先在安全设置中允许前台控制", "Enable Drive in Safety settings first") : m.note)
+                .accessibilityLabel(locked ? tr("前台已锁定", "Drive is locked") : m.title)
+                .accessibilityHint(m.note)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .frame(width: 16, height: 16)
-        .accessibilityHidden(true)
+        .padding(3)
+        .background(P.quiet, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .animation(Theme.Motion.snappy, value: mode)
     }
 }
 
-struct SectionHeader: View {
+struct ActionGlyph: View {
+    let status: Step.Status
+    var time: Double = 0
+    var icon: String {
+        switch status {
+        case .done: return "checkmark"
+        case .active: return "ellipsis"
+        case .waiting: return "pause.fill"
+        case .todo: return "clock"
+        case .failed: return "xmark"
+        }
+    }
+    var hue: Color {
+        switch status {
+        case .done: return P.success
+        case .active: return P.accent
+        case .waiting: return P.hold
+        case .todo: return P.ink3
+        case .failed: return P.danger
+        }
+    }
+    var body: some View {
+        Image(systemName: icon)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(hue)
+            .frame(width: 18, height: 18)
+            .background(hue.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+            .opacity(status == .active && !Theme.Motion.reduce ? 0.8 + 0.2 * cos(time * 4) : 1)
+            .accessibilityHidden(true)
+    }
+}
+
+struct SectionTitle: View {
     let text: String
     var trailing: AnyView? = nil
     var body: some View {
         HStack {
-            Text(text).font(T.caption).foregroundStyle(P.ink3)
+            Text(text).font(T.headline).foregroundStyle(P.ink)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }
     }
 }
 
-struct PrimaryButton: ButtonStyle {
+struct SeedPrimaryButton: ButtonStyle {
+    var large = false
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+        configuration.label.font(.system(size: large ? 14 : 13, weight: .semibold))
+            .padding(.horizontal, large ? 20 : 14).frame(minHeight: large ? 40 : 34)
+            .foregroundStyle(Color.white)
+            .background(P.primaryFill, in: RoundedRectangle(cornerRadius: large ? 11 : 9, style: .continuous))
+            .brightness(configuration.isPressed ? -0.1 : 0)
+            .shadow(color: P.brand.opacity(enabled && !configuration.isPressed ? 0.20 : 0), radius: 5, y: 2)
+            .opacity(enabled ? 1 : 0.46)
+            .contentShape(Rectangle())
     }
 }
 
-struct SecondaryButton: ButtonStyle {
+struct SeedSecondaryButton: ButtonStyle {
+    var large = false
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+        let shape = RoundedRectangle(cornerRadius: large ? 11 : 9, style: .continuous)
+        configuration.label.font(.system(size: large ? 14 : 12.5, weight: .medium))
+            .padding(.horizontal, large ? 18 : 12)
+            .frame(minHeight: large ? 40 : 31)
             .foregroundStyle(P.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button).stroke(P.hairlineStrong, lineWidth: 0.5))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .background(configuration.isPressed ? P.tint : P.surface, in: shape)
+            .overlay(shape.stroke(P.hairlineStrong, lineWidth: 0.8))
+            .opacity(enabled ? 1 : 0.5)
+            .contentShape(Rectangle())
     }
 }
 
-struct LinkButton: ButtonStyle {
+struct SeedActionLink: ButtonStyle {
+    var color: Color = P.accent
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 12, weight: .medium))
+            .foregroundStyle(color).opacity(enabled ? (configuration.isPressed ? 0.62 : 1) : 0.48)
+            .contentShape(Rectangle())
+    }
+}
+
+struct SeedIconButton: ButtonStyle {
     var color: Color = P.ink2
+    var selected = false
+    var size: CGFloat = 30
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(T.callout).foregroundStyle(color).opacity(configuration.isPressed ? 0.6 : 1)
+        HoverTarget(content: configuration.label, size: size, color: color, selected: selected,
+                    pressed: configuration.isPressed).opacity(enabled ? 1 : 0.48)
+    }
+    private struct HoverTarget: View {
+        let content: ButtonStyleConfiguration.Label
+        let size: CGFloat
+        let color: Color
+        let selected: Bool
+        let pressed: Bool
+        @ViewState private var hover = false
+        var body: some View {
+            content.font(.system(size: size * 0.46, weight: .medium))
+                .foregroundStyle(selected ? P.accent : color)
+                .frame(width: size, height: size)
+                .background(selected || pressed ? P.tint : hover ? P.quiet : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(Rectangle())
+                .onHover { hover = $0 }
+        }
     }
 }
 
-/// Switch tinted Canopy in every window state (the system switch greys out
-/// in inactive windows, which reads as "off").
-struct CanopySwitch: ToggleStyle {
+struct SeedSwitch: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             configuration.label
-            Spacer()
+            Spacer(minLength: 4)
             Button { configuration.isOn.toggle() } label: {
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule().fill(configuration.isOn ? P.canopy : P.ink.opacity(0.12)).frame(width: 32, height: 19)
-                    Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).frame(width: 17, height: 17).padding(1)
-                }
-                .animation(Theme.Motion.snappy, value: configuration.isOn)
-            }
-            .buttonStyle(.plain)
+                Capsule().fill(configuration.isOn ? P.brand : P.ink3.opacity(0.47))
+                    .frame(width: 36, height: 21)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width: 17, height: 17)
+                            .shadow(color: P.midnight.opacity(0.18), radius: 1, y: 1).padding(2)
+                    }
+                    .animation(Theme.Motion.snappy, value: configuration.isOn)
+                    .frame(width: 38, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
+        .opacity(enabled ? 1 : 0.52)
         .accessibilityRepresentation {
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .toggleStyle(.switch)
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
         }
     }
 }
 
-struct FormHeader: View {
+struct SeedFormCaption: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
+    var body: some View {
+        Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(P.ink)
+            .textCase(nil).accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SeedField: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focused: Bool
+    func body(content: Content) -> some View {
+        content.textFieldStyle(.plain).font(T.body).focused($focused)
+            .padding(.horizontal, 11).frame(minHeight: 34)
+            .background(P.surface, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(focused ? P.accent : P.hairlineStrong, lineWidth: focused ? 1.4 : 0.8))
+            .opacity(enabled ? 1 : 0.56)
+    }
+}
+
+struct StatusTag: View {
+    var text: String
+    var color: Color
+    var symbol: String? = nil
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+            else { Circle().fill(color).frame(width: 6, height: 6) }
+            Text(text).font(T.caption).lineLimit(1)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 8).frame(minHeight: 22)
+        .background(color.opacity(0.09), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    func seedSurface(radius: CGFloat = Theme.Radius.card, fill: Color = P.surface) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(fill, in: shape)
+            .overlay(shape.stroke(P.hairline, lineWidth: 0.8).allowsHitTesting(false))
+    }
 }
 
 func formatDuration(_ s: Double) -> String {
     if s < 10 { return String(format: "%.1f s", s) }
     if s < 60 { return String(format: "%.0f s", s) }
     if s < 3600 { return String(format: "%.0f min", s / 60) }
-    return String(format: "%.0f h", s / 3600)
+    return String(format: "%.1f h", s / 3600)
 }

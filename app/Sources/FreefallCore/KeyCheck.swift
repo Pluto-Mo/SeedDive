@@ -27,11 +27,11 @@ public enum KeyCheck {
 
         public var message: String {
             switch self {
-            case .valid: return "Key checked and saved in the Keychain."
-            case .limited: return "Key accepted and saved, but the company says it is over its limit or out of credit."
-            case .refused: return "The company refused this key. Check it and paste it again."
-            case .unreachable: return "Could not check the key (no connection?). Save it anyway, or try again."
-            case .notVerified: return "Saved in the Keychain, not verified: your custom base URL could not confirm the key."
+            case .valid: return tr("密钥验证成功，已保存至钥匙串。", "Key checked and saved in the Keychain.")
+            case .limited: return tr("密钥已保存，服务商提示调用受限或额度不足。", "Key accepted and saved, but the company says it is over its limit or out of credit.")
+            case .refused: return tr("密钥被拒绝，请核对地域和密钥。", "The company refused this key. Check it and paste it again.")
+            case .unreachable: return tr("暂时无法验证，可检查网络后重试或直接保存。", "Could not check the key (no connection?). Save it anyway, or try again.")
+            case .notVerified: return tr("已保存，尚未验证密钥。", "Saved in the Keychain, not verified: your custom base URL could not confirm the key.")
             }
         }
     }

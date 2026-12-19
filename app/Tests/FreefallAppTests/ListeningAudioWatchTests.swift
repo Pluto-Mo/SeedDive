@@ -115,7 +115,7 @@ func menuBarShowsMissingAudioWithTheCompanionHidden(live: Bool, packets: Int) {
     now += 1.75
     state.checkMicrophoneAudio()
     #expect(popover.statusText.0 == "Listening")
-    #expect(accessible == "Freefall, Listening. \(disclosure)")
+    #expect(accessible == "Freefall, \(BuddyState.listening.localizedWord). \(disclosure)")
     #expect(updates == initial)
 
     now += 0.25
@@ -147,7 +147,7 @@ func menuBarShowsMissingAudioWithTheCompanionHidden(live: Bool, packets: Int) {
     for label in [BuddyState.waiting, .working, .thinking, .paused] {
         state.label = label
         #expect(popover.statusText.0 == label.word)
-        #expect(state.menuBarAccessibilityLabel == "Freefall, \(label.word). \(state.sendingText)")
+        #expect(state.menuBarAccessibilityLabel == "Freefall, \(label.localizedWord). \(state.sendingText)")
     }
     state.label = .listening
     #expect(popover.statusText.0 == AppState.noAudioWarning)

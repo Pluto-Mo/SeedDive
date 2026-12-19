@@ -13,7 +13,7 @@ final class ArkPanel: NSPanel {
         let host = NSHostingView(rootView: ArkBar(state: state, hide: hide, settings: settings))
         super.init(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Freefall · 豆包"
+        title = "SeedDive"
         level = .floating
         isOpaque = false
         backgroundColor = .clear
@@ -63,57 +63,103 @@ extension InputMode {
     }
 }
 
-struct ArkModes: View {
-    @ObservedObject var state: AppState
-
+/// The actual input level, never a simulated "listening" animation.
+struct MicWave: View {
+    let bars: Int?
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(InputMode.allCases, id: \.self) { choice in
-                let selected = state.effectiveMode == choice
-                let locked = choice == .drive && !state.driveConsent
-                Button {
-                    if locked {
-                        state.showSettings(.safety)
-                    } else if choice != state.mode {
-                        state.mode = choice
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        if locked { Image(systemName: "lock.fill").font(.system(size: 10)) }
-                        Text(choice.arkTitle).font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    }
-                    .foregroundStyle(selected ? P.canopyDeep : P.ink2)
-                    .frame(maxWidth: .infinity, minHeight: 24)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(selected ? P.surface : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(locked ? "前台已锁定，打开安全设置" : choice.arkTitle)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .help(locked ? "请先在安全设置中允许前台控制，再手动选择前台。" : choice.arkHint + "切换时会停止任务并关闭麦克风。")
+        HStack(spacing: 2.3) {
+            ForEach(0..<5, id: \.self) { i in
+                let level = max(0, min(5, bars ?? 0))
+                let amplitude = [3.0, 7.0, 11.0, 6.0, 3.0][i]
+                Capsule().fill(level > 0 ? P.success : P.ink3)
+                    .frame(width: 2.45, height: 3 + amplitude * Double(level) / 5)
             }
         }
-        .padding(2).background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
+        .frame(width: 25, height: 18)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tr("本机麦克风电平", "Microphone level"))
+        .accessibilityValue(bars.map { tr("\($0) 格，共 5 格", "\($0) of 5") } ?? tr("等待收音", "Waiting for audio"))
     }
 }
 
-/// The meter reflects local input only. It never replaces the response or error.
-private struct ArkMicLevel: View {
-    let bars: Int?
+struct CommandComposer: View {
+    @ObservedObject var state: AppState
+    var continuous = false
+    @FocusState private var focused: Bool
+
+    private var recording: Bool { state.live || state.listening }
+    private var ready: Bool { !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var voiceHint: String {
+        if state.listening { return tr("结束录音并发送", "Finish recording and send") }
+        if state.live { return tr("关闭连续语音", "End hands-free voice") }
+        if continuous { return tr("开启连续语音", "Start hands-free voice") }
+        return tr("说一句话", "Talk")
+    }
+    private var prompt: String {
+        if state.listening { return tr("正在录音，松开快捷键发送", "Recording, release to send") }
+        if state.live { return state.liveReady ? tr("我在听，也可以打字", "Listening. You can also type") : tr("正在连接语音…", "Starting voice…") }
+        return tr("输入指令，或问我该点哪里", "Ask SeedDive to help")
+    }
+
+    private func send() {
+        guard ready else { return }
+        focused = false
+        state.ask(state.draft)
+    }
+    private func speak() {
+        focused = false
+        if state.listening { state.stopListening() }
+        else if state.live || continuous { state.setLive(!state.live) }
+        else { state.startListening() }
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<5, id: \.self) { i in
-                Capsule()
-                    .fill(i < (bars ?? 0) ? P.canopyDeep : P.ink3.opacity(0.45))
-                    .frame(width: 3, height: CGFloat(4 + 3 * i))
-            }
+        HStack(spacing: 7) {
+            Button(action: speak) {
+                Group {
+                    if recording && state.usesArk { MicWave(bars: state.micBars) }
+                    else { Image(systemName: recording ? "waveform" : "mic").font(.system(size: 16, weight: .semibold)) }
+                }
+                .frame(width: 34, height: 34).foregroundStyle(recording ? P.success : P.accent)
+                .background(recording ? P.positive : P.tint, in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(.plain).accessibilityLabel(voiceHint).help(voiceHint)
+            .keyboardShortcut(continuous ? KeyboardShortcut("d", modifiers: .command) : nil)
+            TextField(prompt, text: $state.draft).textFieldStyle(.plain)
+                .font(.system(size: 14)).foregroundStyle(P.ink)
+                .frame(maxWidth: .infinity, minHeight: 34).contentShape(Rectangle())
+                .focused($focused).onSubmit(send)
+                .accessibilityLabel(tr("输入指令", "Command"))
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(ready ? Color.white : P.ink3)
+                    .frame(width: 31, height: 31)
+                    .background(ready ? P.brand : P.quiet, in: Circle())
+            }.buttonStyle(.plain).disabled(!ready)
+                .accessibilityLabel(tr("发送指令", "Send command"))
+                .help(tr("发送指令", "Send command"))
         }
-        .frame(width: 23, height: 16)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("本机麦克风电平")
-        .accessibilityValue(bars.map { "\($0) 格，共 5 格" } ?? "等待收音")
-        .help("本机输入电平。灰色表示音量很低，彩色格越多表示声音越响。")
+        .padding(.leading, 6).padding(.trailing, 8).frame(height: 48)
+        .background(P.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous)
+            .stroke(recording ? P.success : focused ? P.accent : P.hairlineStrong, lineWidth: focused || recording ? 1.4 : 0.8)
+            .allowsHitTesting(false))
+        .shadow(color: P.shadow.opacity(focused ? 0.5 : 0.18), radius: 6, y: 2)
+    }
+}
+
+struct StopControl: View {
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2).frame(width: 8, height: 8)
+                Text(tr("停止", "Stop")).font(T.label)
+            }
+            .padding(.horizontal, 10).frame(height: 28).foregroundStyle(P.danger)
+            .background(P.negative, in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain).help(tr("停止任务并关麦，也可以连按两次 Esc", "Stop the task and microphone. Esc twice also stops."))
+        .accessibilityLabel(tr("停止任务并关麦", "Stop the task and microphone"))
     }
 }
 
@@ -121,23 +167,23 @@ struct ArkBar: View {
     @ObservedObject var state: AppState
     var hide: () -> Void
     var settings: () -> Void
-    @FocusState private var typing: Bool
 
-    private var status: String {
-        if state.needsTarget { return "待选择" }
-        if case .unreachable = state.status { return "连接中断" }
-        if state.arkPermissionNote != nil { return "待授权" }
-        if state.arkCaptureIssue != nil { return "无画面" }
-        if state.status == .off { return "未连接" }
-        if state.status == .connecting { return "连接中" }
-        if !state.arkFrameReady { return "等待画面" }
-        if state.live && !state.liveReady { return "语音连接中" }
-        if (state.listening || state.live) && state.micBars == nil { return "等待收音" }
-        if state.listening { return "录音中" }
-        if state.label == .waiting { return "等待确认" }
-        if state.label == .thinking { return "理解中" }
-        if state.label == .working { return "执行中" }
-        return state.live ? "正在听" : "已就绪"
+    private var connection: (String, Color) {
+        if state.needsTarget { return (tr("待选择", "Choose app"), P.hold) }
+        if case .unreachable = state.status { return (tr("连接中断", "Offline"), P.danger) }
+        if state.arkPermissionNote != nil { return (tr("待授权", "Permission"), P.hold) }
+        if state.arkCaptureIssue != nil { return (tr("无画面", "No frame"), P.danger) }
+        if state.status == .off { return (tr("未连接", "Offline"), P.ink3) }
+        if state.status == .connecting { return (tr("连接中", "Connecting"), P.accent) }
+        if !state.arkFrameReady { return (tr("等待画面", "Waiting"), P.hold) }
+        if state.menuBarMicWarning != nil { return (tr("无录音", "No audio"), P.danger) }
+        if state.live && !state.liveReady { return (tr("语音连接中", "Starting voice"), P.accent) }
+        let label = state.menuBarActivity.displayLabel
+        if label == .waiting || label == .working || label == .thinking { return (label.localizedWord, label.dot) }
+        if (state.live || state.listening) && state.micBars == nil { return (tr("等待收音", "Waiting"), P.hold) }
+        if state.listening { return (tr("录音中", "Recording"), P.success) }
+        if state.live { return (tr("正在听", "Listening"), P.success) }
+        return (label.localizedWord, label == .idle ? P.success : label.dot)
     }
 
     private var retry: Bool {
@@ -147,100 +193,67 @@ struct ArkBar: View {
     }
 
     private var detail: String {
-        if state.needsTarget { return "请点击上方共享按钮，选择要查看和操作的应用。" }
-        if case .unreachable(let error) = state.status {
-            return error == "Drive requires Input Monitoring" ? "前台模式需要允许输入监控，请在系统隐私设置中授权后重连。" : error
-        }
+        if state.needsTarget { return tr("先选择要共享的应用。", "Choose an app before sending a request.") }
+        if case .unreachable(let why) = state.status { return why }
         if let note = state.arkPermissionNote ?? state.arkCaptureIssue { return note }
-        if state.status == .connecting {
-            return "正在连接新会话，麦克风已关。画面就绪后可以说话。"
-        }
-        if state.status == .off { return "尚未连接，请点重连。" }
-        if !state.arkFrameReady { return "正在准备画面，请保持目标窗口可见。" }
+        if state.status == .connecting { return tr("正在连接本机服务，麦克风已关。", "Connecting. The microphone is off.") }
+        if state.status == .off { return tr("点重连恢复服务。", "Reconnect to resume.") }
+        if !state.arkFrameReady { return tr("请保持共享窗口可见，画面就绪后再开始。", "Keep the shared window visible until a frame arrives.") }
+        if let warning = state.menuBarMicWarning { return tr("没有收到声音，请检查输入设备。", warning) }
         if !state.live, let error = state.liveDetail { return error }
-        if state.live && !state.liveReady { return "语音正在连接，请等到显示“正在听”再说话。" }
         if !state.barDetail.isEmpty { return state.barDetail }
-        if state.live { return "说完后稍停。执行和朗读时，直接开口就能打断。" }
-        return state.effectiveMode.arkHint + "按住 \(state.companion.talk.display) 说话，点麦克风连续对话。"
-    }
-
-    private func send() {
-        guard !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        typing = false
-        state.ask(state.draft)
+        if state.live { return tr("说完后稍停。直接开口可打断当前回复。", "Pause after speaking. Speak again to interrupt.") }
+        return state.effectiveMode.note
     }
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 7) {
-                DropMark(size: 17)
-                Text("豆包").font(.system(size: 13, weight: .semibold))
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                SeedMark(size: 24)
+                Text(tr("豆包 Seed", "Doubao Seed")).font(T.headline).foregroundStyle(P.ink)
                 Button { state.showSettings(.privacy) } label: {
-                    HStack(spacing: 3) {
+                    let app = state.sharedApp ?? tr("选择应用", "Choose app")
+                    HStack(spacing: 5) {
                         Image(systemName: state.captureMode == .app ? "macwindow" : "display")
-                        Text(state.captureMode == .app ? state.sharedApp.map { "仅限 \($0)" } ?? "选择共享应用" : "共享整个屏幕")
+                        Text(state.captureMode == .app ? app : tr("整个屏幕", "Entire screen"))
                             .lineLimit(1).truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.system(size: 9))
-                    }.font(T.callout).foregroundStyle(P.canopyDeep).contentShape(Rectangle())
-                }
-                .help(state.captureMode == .app ? "仅查看和操作所选应用。点击更换目标应用。" : "当前共享整个显示器。点击改为只共享一个应用。")
-                Spacer(minLength: 4)
-                if state.live || state.listening {
-                    ArkMicLevel(bars: state.micBars)
-                } else {
-                    Circle().fill(P.ink3).frame(width: 6, height: 6)
-                }
-                Text(status).font(T.caption).foregroundStyle(P.ink2).fixedSize()
-                if state.arkPermissionNote != nil {
-                    Button("授权") { state.showDisclosure() }.foregroundStyle(P.canopyDeep)
-                } else if retry {
-                    Button("重连") { state.retryArkAccess() }.foregroundStyle(P.canopyDeep)
-                }
-                Button(action: state.stop) {
-                    Label("停止", systemImage: "stop.fill").font(T.label).foregroundStyle(P.cutaway)
-                }.help("停止任务并关麦，也可以连按两次 Esc")
-                Button(action: settings) { Image(systemName: "gearshape").frame(width: 22, height: 20) }
-                    .accessibilityLabel("设置")
-                Button(action: hide) { Image(systemName: "xmark").frame(width: 20, height: 20) }
-                    .accessibilityLabel("停止并收起")
-            }.font(T.body)
-            ArkModes(state: state)
-            HStack(spacing: 9) {
-                Button {
-                    typing = false
-                    if state.listening { state.stopListening() }
-                    else { state.setLive(!state.live) }
-                } label: {
-                    Image(systemName: state.listening ? "stop.fill" : state.live ? "waveform" : "mic.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(state.live ? Color.white : P.canopyDeep)
-                        .frame(width: 29, height: 29)
-                        .background(Circle().fill(state.live ? P.canopy : P.canopySoft))
-                }
-                .keyboardShortcut("d", modifiers: .command)
-                .accessibilityLabel(state.listening ? "停止录音并发送" : state.live ? "关闭连续语音" : "开启连续语音")
-                .help(state.listening ? "停止录音并发送" : "切换连续语音 ⌘D")
-                TextField("输入指令，或问我该点哪里", text: $state.draft)
-                    .font(.system(size: 14)).textFieldStyle(.plain)
-                    .frame(maxWidth: .infinity, minHeight: 32)
-                    .contentShape(Rectangle())
-                    .onSubmit(send).focused($typing).accessibilityLabel("输入指令")
-                    .onTapGesture { typing = true }
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
-                        .foregroundStyle(state.draft.isEmpty ? P.ink3 : P.canopyDeep)
-                }.disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("发送指令")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                    }.font(T.callout)
+                        .padding(.horizontal, 8).frame(height: 26)
+                        .foregroundStyle(P.ink2)
+                        .background(P.quiet, in: RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain)
+                    .help(state.sendingText)
+                Spacer(minLength: 3)
+                StatusTag(text: connection.0, color: connection.1)
+                StopControl(action: state.stop)
+                Button(action: settings) { Image(systemName: "slider.horizontal.3") }
+                    .buttonStyle(SeedIconButton(size: 28))
+                    .accessibilityLabel(tr("设置", "Settings"))
+                Button(action: hide) { Image(systemName: "xmark") }
+                    .buttonStyle(SeedIconButton(size: 28))
+                    .accessibilityLabel(tr("停止并收起", "Stop and hide"))
             }
-            .padding(.horizontal, 7).frame(height: 41)
-            .background(RoundedRectangle(cornerRadius: 11).fill(P.surfaceSunken))
-            Text(detail).font(T.callout).foregroundStyle(P.ink2)
-                .lineLimit(2).frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
-                .help(detail)
+            CommandComposer(state: state, continuous: true)
+            ModeRail(mode: $state.mode, driveAllowed: state.driveConsent, lockedAction: { state.showSettings(.safety) }, compact: true)
+            HStack(spacing: 6) {
+                Image(systemName: state.effectiveMode.icon).font(T.caption).foregroundStyle(P.accent)
+                Text(detail).font(T.callout).foregroundStyle(P.ink2).lineLimit(1).help(detail)
+                Spacer(minLength: 4)
+                if state.arkPermissionNote != nil {
+                    Button(tr("查看授权", "Review")) { state.showDisclosure() }.buttonStyle(SeedActionLink())
+                } else if retry {
+                    Button(tr("重连", "Reconnect")) { state.retryArkAccess() }.buttonStyle(SeedActionLink())
+                } else if !state.live && !state.listening {
+                    SeedKeycap(text: state.companion.talk.display, small: true)
+                    Text(tr("按住说话", "to talk")).font(T.caption).foregroundStyle(P.ink3)
+                }
+            }.frame(height: 20)
         }
-        .foregroundStyle(P.ink).buttonStyle(.plain)
-        .padding(.horizontal, 15).padding(.vertical, 12).frame(width: 490)
-        .background(P.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(P.hairlineStrong, lineWidth: 0.7))
+        .padding(.horizontal, 16).padding(.vertical, 13).frame(width: 522)
+        .background(LinearGradient(colors: [P.surface, P.surfaceSunken], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).strokeBorder(P.hairline, lineWidth: 1))
+        .tint(P.accent)
     }
 }

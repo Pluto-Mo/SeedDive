@@ -117,6 +117,7 @@ make_app() {
   if [ "$name" = Freefall ]; then
     # The benchmark's model picks (best overall, best value, best local per
     # provider), read by the app for its defaults and the Models page.
+    ditto Resources/SeedDive "$app/Contents/Resources/SeedDive"
     cp ../src/freefall/model_picks.json "$app/Contents/Resources/model_picks.json"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"

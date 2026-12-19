@@ -36,7 +36,7 @@ import Testing
     defer { store.removePersistentDomain(forName: suite) }
     let u = UpdateController(state: AppState(store: store), appURL: URL(fileURLWithPath: "/nonexistent/Freefall.app"),
                              current: "0.2.0")
-    #expect(u.menuTitle == "Check for Updates…" && u.menuEnabled)
+    #expect(u.menuTitle == tr("检查更新…", "Check for Updates…") && u.menuEnabled)
 }
 
 @MainActor

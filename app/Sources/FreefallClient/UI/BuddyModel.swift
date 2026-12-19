@@ -118,8 +118,8 @@ public final class BuddyModel: ObservableObject {
     var stateReset: Double?
     var rawLevel: Double = 0
 
-    public init() {
-        let p = Displays.pointer
+    public init(initialPointer: CGPoint? = nil) {
+        let p = initialPointer ?? Displays.pointer
         pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
     }
 
@@ -138,7 +138,8 @@ public final class BuddyModel: ObservableObject {
         labelText = text ?? s.word
         if changed {
             lastStateChange = Self.now
-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
+            let status = labelText.isEmpty || labelText == s.word ? s.localizedWord : labelText
+            Announcer.shared.announce(tr("SeedDive，\(status)", "SeedDive is \(status)"))
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
@@ -192,7 +193,8 @@ public final class BuddyModel: ObservableObject {
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce(tr("SeedDive 请求确认。\(summary)。\(Int(countdown)) 秒后自动拒绝。",
+                                    "SeedDive asks permission. \(summary). Declines in \(Int(countdown)) seconds."), high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
@@ -314,7 +316,7 @@ public final class BuddyModel: ObservableObject {
 
     var tracePath: (points: [CGPoint], start: Double, duration: Double)?
 
-    /// Async variant for the executor: returns once the Drop has landed.
+    /// Async variant for the executor: returns once the pointer has landed.
     public func flyAndLand(to target: CGPoint) async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async { self.fly(to: target) { c.resume() } }

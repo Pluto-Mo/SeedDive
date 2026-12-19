@@ -47,6 +47,11 @@ enum OnboardingRender {
     }
 
     static let shots: [Shot] = [
+        Shot(name: "seed", step: .agent) { s in
+            s.provider = Doubao.name
+            s.model = Doubao.model
+            s.doubaoLive = true
+        },
         Shot(name: "1-agent", step: .agent) { s in
             s.agentAccounts = accounts([.codex, .claude, .antigravity])
             s.chatgptSignIn = .chatgpt
@@ -86,8 +91,9 @@ enum OnboardingRender {
     /// off, consent given (so the later steps show their normal state).
     static func reset(_ s: AppState) {
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
-        s.provider = "OpenAI"
-        s.model = "gpt-6-luna"
+        s.provider = Doubao.name
+        s.model = Doubao.model
+        s.doubaoLive = true
         s.chatgptSignIn = .missing
         s.agentAccounts = accounts([])
         s.speechModel = ""
