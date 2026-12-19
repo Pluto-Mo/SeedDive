@@ -1,20 +1,20 @@
-# Freefall: one-word entry points. Everything stays inside this folder (.venv, app/build).
+# SeedDive: one-word entry points. Everything stays inside this folder (.venv, app/build).
 PY := .venv/bin/python
 CLI := $(PY) -m freefall.cli
 
 .PHONY: app app-debug app-stable app-adhoc forget-signing brain-only open brain doctor demo dmg dmg-check test test-python test-swift clean help
 
 help:
-	@echo "make app         Python brain + Freefall.app in one go (scripts/install.sh), signed with a"
+	@echo "make app         Python brain + SeedDive.app in one go (scripts/install.sh), signed with a"
 	@echo "                 stable identity so rebuilds keep macOS permissions (the build says which)"
 	@echo "make app-debug   same, with a faster debug build of the app"
 	@echo "make app-adhoc   same as make app, ad-hoc signed (permissions drop on each rebuild)"
 	@echo "make forget-signing  delete the local signing identity make app created (its own keychain)"
-	@echo "make open        open app/build/Freefall.app"
+	@echo "make open        open app/build/SeedDive.app"
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
-	@echo "make dmg         dist/Freefall.dmg with the brain inside (scripts/build_dmg.sh)"
+	@echo "make dmg         dist/SeedDive.dmg with the brain inside (scripts/build_dmg.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
 	@echo "make bench-click   check first clicks on paired synthetic screens, offline (scripts/bench_click.py)"
 	@echo "make bench-speed end of speech to feedback, first action and written answer, offline (scripts/bench_speed.py)"
@@ -43,15 +43,15 @@ app-adhoc:
 # Removes only what app/scripts/local-identity.sh made. macOS then asks for
 # the permissions again after the next build.
 forget-signing:
-	-security delete-keychain "$(HOME)/Library/Keychains/freefall-signing.keychain-db"
-	rm -f "$(HOME)/Library/Application Support/Freefall/signing-keychain.pass"
+	-security delete-keychain "$(HOME)/Library/Keychains/seeddive-signing.keychain-db"
+	rm -f "$(HOME)/Library/Application Support/SeedDive/signing-keychain.pass"
 	@echo "Removed the local signing identity. The next make app creates a new one, or use make app-adhoc."
 
 brain-only:
 	scripts/install.sh --brain
 
 open:
-	open app/build/Freefall.app
+	open app/build/SeedDive.app
 
 $(PY):
 	scripts/install.sh --brain
@@ -159,7 +159,7 @@ check-linux:
 e2e-linux: venv
 	FREEFALL_PYTHON=$(abspath $(PY)) clients/linux/scripts/e2e.sh
 
-# Linux x86_64 only: builds .scratch/appimage/Freefall-x86_64.AppImage. Never publishes.
+# Linux x86_64 only: builds .scratch/appimage/SeedDive-x86_64.AppImage. Never publishes.
 appimage-linux:
 	clients/linux/packaging/build-appimage.sh
 

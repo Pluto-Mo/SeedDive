@@ -124,8 +124,12 @@ extension SettingsView {
             permissionRow(tr("辅助功能", ControlPermission.name()), granted.accessibility) {
                 PermissionsModel.open("Privacy_Accessibility")
             }
-            if !preview, let note = ControlPermission.note() { PreferenceHint(note) }
-            if let stale = InputReadiness.staleGrantNote(granted) { PreferenceHint(stale, color: P.hold) }
+            if !preview, let note = ControlPermission.note() {
+                PreferenceHint(tr("本系统可能在「\(ControlPermission.name())」中按应用管理控制权限。可只允许需要操作的应用。", note))
+            }
+            if let stale = InputReadiness.staleGrantNote(granted) {
+                PreferenceHint(tr("如果系统设置已开启权限，可能仍指向旧的应用副本。核对应用位置，移除旧条目并添加当前的 SeedDive，然后重新打开应用。", stale), color: P.hold)
+            }
             permissionRow(tr("麦克风", "Microphone"), mic.status == .authorized, request: mic.status == .notDetermined) {
                 Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
             }
@@ -212,7 +216,7 @@ extension SettingsView {
             OrbitArtwork(size: 117)
             VStack(alignment: .leading, spacing: 10) {
                 SeedWordmark(size: 23)
-                Text(tr("版本 \(Freefall.version)", "Version \(Freefall.version)")).font(T.mono).foregroundStyle(P.ink2)
+                Text(tr("版本 \(SeedDive.version)", "Version \(SeedDive.version)")).font(T.mono).foregroundStyle(P.ink2)
                 Text(tr("用语音或文字，和模型一起操作桌面。", "Work on your desktop with voice and text.")).font(T.callout)
             }
             Spacer()

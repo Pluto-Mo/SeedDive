@@ -71,7 +71,7 @@ extension OnboardingView {
                 Text(tr("本机转写需要 Python 3.12 或 3.13，可改用云端或稍后设置。", "On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up later in Settings > Voice."))
                     .font(.callout).foregroundStyle(SetupTheme.ink2).fixedSize(horizontal: false, vertical: true)
             } else if speech.needsRuntime {
-                Text(tr("当前服务未安装本机转写组件，可使用云端或打包版本。", "On-device speech is not part of this brain. Freefall.dmg includes it. You can still use the cloud."))
+                Text(tr("当前服务未安装本机转写组件，可使用云端或打包版本。", "On-device speech is not part of this brain. SeedDive.dmg includes it. You can still use the cloud."))
                     .font(.callout).foregroundStyle(SetupTheme.ink2).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {

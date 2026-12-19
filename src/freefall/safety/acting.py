@@ -4,7 +4,7 @@ A run that moves the pointer or types (CLI `run --live`, and any app or
 `connect` session outside Dry-run and Guide) holds an exclusive lock on a
 file at a fixed path in the user's home, whatever `data_dir` says. Another
 run that would act while it is held refuses to start: two agents typing into
-the same screen fight over it, and a model that types a Freefall command into
+the same screen fight over it, and a model that types a SeedDive command into
 a terminal (public #63) cannot start a second agent behind the first one's
 back, however the command was typed (in pieces, from shell history, through
 an alias).
@@ -33,7 +33,7 @@ except ImportError:  # macOS and Linux: fcntl.flock above
 
 FILE_NAME = "acting.lock"
 MESSAGE = (
-    "Another Freefall agent is acting on this computer. Stop it first (Esc twice, or Stop in the app), then try again."
+    "Another SeedDive agent is acting on this computer. Stop it first (Esc twice, or Stop in the app), then try again."
 )
 # Windows lets go of a dead process's byte-range locks a fraction of a
 # millisecond after it exits (its handle table is closed asynchronously), so a
@@ -58,13 +58,17 @@ class LockUnavailable(AgentActing):
     def __init__(self, exc: OSError):
         why = exc.strerror or type(exc).__name__
         super().__init__(
-            f"Freefall cannot create its acting lock ({why}), so it will not act. "
+            f"SeedDive cannot create its acting lock ({why}), so it will not act. "
             "Check that your home folder is writable, then try again."
         )
 
 
 def lock_path() -> Path:
-    """Fixed per user: a run cannot pick another lock with --data-dir."""
+    """Share only this exclusion lock with older installs and upstream clients.
+
+    Never follow the storage preference or read another app's memory/config.
+    A different lock would allow two agents to operate the same desktop.
+    """
     return Path.home() / ".freefall" / FILE_NAME
 
 

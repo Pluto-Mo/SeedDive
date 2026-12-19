@@ -58,7 +58,7 @@ struct PopoverView: View {
                         }.buttonStyle(SeedActionLink())
                     } else {
                         Text(tr("试试「向下滚动」", "Try “scroll down”")).font(T.caption)
-                            .help(Freefall.instantExamples.joined(separator: ", "))
+                            .help(SeedDive.instantExamples.joined(separator: ", "))
                     }
                 }.foregroundStyle(P.ink2)
                 VStack(alignment: .leading, spacing: 7) {

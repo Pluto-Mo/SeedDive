@@ -167,21 +167,21 @@ public enum BrainLaunch {
     /// would start. That program gets no session.
     public static func foreignListenerNote(url: String) -> String {
         let place = localEndpoint(url).map { "port \($0.port)" } ?? "the brain's port"
-        return "A Freefall brain this app did not start is using \(place), so Freefall did not connect to it. "
+        return "A SeedDive brain this app did not start is using \(place), so SeedDive did not connect to it. "
             + "Quit that brain, or to use a brain you started yourself, turn off Start the brain automatically "
             + "in Settings > Brain."
     }
 
     /// The brain URL's port and the next `count` are all held by other programs.
     public static func portsTakenMessage(port: Int, count: Int) -> String {
-        "Port \(port) and the next \(count) are used by other programs (not a Freefall brain), so Freefall's brain "
+        "Port \(port) and the next \(count) are used by other programs (not a SeedDive brain), so SeedDive's brain "
             + "could not start. Quit one of them (to see which: lsof -nP -iTCP:\(port) -sTCP:LISTEN), "
             + "or set another port in Settings > Brain."
     }
 
     /// What the app says when auto-start is on but the brain it started is
     /// not there to prove itself; it opens no session then.
-    public static let ownBrainMissingNote = "The brain Freefall started is not running, so Freefall did not connect. Retry, "
+    public static let ownBrainMissingNote = "The brain SeedDive started is not running, so SeedDive did not connect. Retry, "
         + "or to use a brain you started yourself, turn off Start the brain automatically in Settings > Brain."
 
     /// Constant-time comparison of two proofs.
@@ -208,7 +208,7 @@ public enum BrainLaunch {
         let p = provider(named: name)
         var note = "Using the brain already running at \(brainURL)."
         if let account = p.keyAccount, keySaved {
-            note += " Your \(p.name) key is saved in Freefall, but this brain was started outside the app and uses its own environment (\(account))."
+            note += " Your \(p.name) key is saved in SeedDive, but this brain was started outside the app and uses its own environment (\(account))."
         }
         return note
     }
@@ -302,14 +302,14 @@ public enum BrainLaunch {
 
     /// What to run once before the Local model works: the exact `ollama pull`
     /// for the model that will be used (the default when the field is empty).
-    /// Freefall never downloads it, so the onboarding names the command.
+    /// SeedDive never downloads it, so the onboarding names the command.
     public static func localPullHint(model: String) -> String {
         let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let local = provider(named: "Local")
         let name = m.isEmpty ? local.defaultModel : m
         let size = name == local.defaultModel ? " (a 3.3 GB download)" : ""
         return "Ollama on this Mac. No key, no cloud. Install Ollama, then run ollama pull \(name) once in "
-            + "Terminal\(size). Freefall never downloads it for you."
+            + "Terminal\(size). SeedDive never downloads it for you."
     }
 
     /// "OpenRouter" + "google/gemini-3.1-flash-lite" -> "openrouter:google/gemini-3.1-flash-lite".
@@ -351,11 +351,11 @@ public enum BrainLaunch {
     public struct Command: Equatable, Sendable {
         public var executable: String
         public var arguments: [String]
-        /// True for the brain shipped inside Freefall.app (the DMG build).
+        /// True for the brain shipped inside SeedDive.app (the DMG build).
         public var bundled = false
     }
 
-    /// The brain shipped inside Freefall.app by scripts/build_dmg.sh: a
+    /// The brain shipped inside SeedDive.app by scripts/build_dmg.sh: a
     /// relocatable CPython with the pinned brain in its site-packages.
     public static let bundledBrainDir = "Contents/Resources/brain"
     public static func bundledPython(bundlePath: String) -> String {
@@ -372,7 +372,7 @@ public enum BrainLaunch {
         case notInstalled
     }
 
-    /// The repo root when the app runs from `<root>/app/build/Freefall.app`.
+    /// The repo root when the app runs from `<root>/app/build/SeedDive.app`.
     public static func rootNextTo(bundlePath: String) -> String {
         URL(fileURLWithPath: bundlePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().path
@@ -442,7 +442,7 @@ public enum BrainLaunch {
                                  exists: exists)
     }
 
-    /// Any `freefall-client` subcommand (Settings > Voice runs `speech-model`), with the
+    /// Any `seeddive-client` subcommand (Settings > Voice runs `speech-model`), with the
     /// same Python as the brain: the one bundled in the app first.
     public static func tool(install: Install?, bundlePath: String, uvCandidates: [String], arguments: [String],
                             exists: (String) -> Bool) throws -> Command {
@@ -472,7 +472,7 @@ public enum BrainLaunch {
     }
 
     public static let notInstalledMessage =
-        "Freefall could not find its brain. In the Freefall folder, run: make app"
+        "SeedDive could not find its brain. In the SeedDive folder, run: make app"
 
     /// Turn the tail of the brain's log into one plain sentence. `bundled`:
     /// the brain shipped inside the app, so the fix is a fresh download, not
@@ -481,16 +481,16 @@ public enum BrainLaunch {
         let t = logTail
         if bundled && (t.contains("No module named") || t.contains("ModuleNotFoundError")
             || t.contains("Library not loaded") || t.contains("code signature")) {
-            return "Freefall's built-in brain is damaged. Download Freefall again and replace the app."
+            return "SeedDive's built-in brain is damaged. Download SeedDive again and replace the app."
         }
         if t.contains("No module named") || t.contains("ModuleNotFoundError") {
-            return "The brain's Python setup is incomplete. In the Freefall folder, run: make app"
+            return "The brain's Python setup is incomplete. In the SeedDive folder, run: make app"
         }
         if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
             return "Port \(port) is taken by another program. Quit it, or change the brain URL in Settings."
         }
         if t.contains("must be private") {
-            return "The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall"
+            return "The folder ~/.seeddive is shared with other users. Run: chmod 700 ~/.seeddive"
         }
         if t.contains("requires a different Python") || t.contains("SyntaxError") {
             return "The brain needs Python 3.11 or newer. Run: make app"
@@ -499,6 +499,6 @@ public enum BrainLaunch {
         if let last, !last.isEmpty {
             return "The brain stopped: \(last.prefix(160))"
         }
-        return "The brain did not start. See ~/Library/Logs/Freefall/brain.log"
+        return "The brain did not start. See ~/Library/Logs/SeedDive/brain.log"
     }
 }

@@ -104,21 +104,26 @@ struct HistoryView: View {
                         .buttonStyle(SeedIconButton(size: 20)).accessibilityLabel(tr("清除搜索", "Clear search"))
                 }
             }.padding(.horizontal, 10).frame(height: 34).seedSurface(radius: 10, fill: P.surfaceSunken).padding(.horizontal, 15)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(groups, id: \.0) { group in
-                        Text(group.0).font(T.label).foregroundStyle(P.ink2).padding(.leading, 9)
-                            .padding(.top, 9).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
-                        ForEach(group.1) { task in row(task, selected: selected == task.id) }
-                    }
-                }.padding(.horizontal, 10).padding(.bottom, 16)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .onMoveCommand { direction in
-                guard direction == .up || direction == .down else { return }
-                let records = groups.flatMap(\.1)
-                guard let i = records.firstIndex(where: { $0.id == selected }) else { return }
-                selection = records[max(0, min(records.count - 1, i + (direction == .up ? -1 : 1)))].id
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(groups, id: \.0) { group in
+                            Text(group.0).font(T.label).foregroundStyle(P.ink2).padding(.leading, 9)
+                                .padding(.top, 9).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                            ForEach(group.1) { task in row(task, selected: selected == task.id) }
+                        }
+                    }.padding(.horizontal, 10).padding(.bottom, 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onMoveCommand { direction in
+                    guard direction == .up || direction == .down else { return }
+                    let records = groups.flatMap(\.1)
+                    guard let i = records.firstIndex(where: { $0.id == selected }) else { return }
+                    selection = records[max(0, min(records.count - 1, i + (direction == .up ? -1 : 1)))].id
+                }
+                .onChange(of: selection) { _, id in
+                    if let id { reader.scrollTo(id) }
+                }
             }
         }.frame(width: 263).background(P.surface)
     }

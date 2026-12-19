@@ -7,7 +7,7 @@ import SwiftUI
 /// design can be checked against the mock. No brain, no microphone, no prompts.
 enum Shots {
     static var keep: [AnyObject] = []
-    static let suite = "ai.freefall.app.shots"
+    static let suite = "com.starixs.SeedDive.shots"
 
     /// Sample settings go to a throwaway suite. They used to go to the user's
     /// own settings: a shot of the dry-run page left the real install on the
@@ -51,7 +51,7 @@ enum Shots {
             // onboarding (agent), onboarding-share, -permissions, -voice, -practice (old names still work)
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))
             w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
+            AppWindows.replaceStep(OnboardingView(state: state, flow: .walked(to: step)), in: w)
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         default:

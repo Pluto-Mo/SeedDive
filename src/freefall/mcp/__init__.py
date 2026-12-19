@@ -1,4 +1,4 @@
-"""Freefall MCP tools. The app is the only live input backend."""
+"""SeedDive MCP tools. The app is the only live input backend."""
 
 import asyncio
 import functools
@@ -163,7 +163,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
     Settings.model_rebuild()
     server = LocalHTTP if http else FastMCP
     m = server(
-        "freefall",
+        "SeedDive",
         host=host,
         port=port,
         stateless_http=http,
@@ -254,7 +254,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
             # the only true one, so no local fallback, which would describe
             # another session. The other tools still work with it.
             raise ValueError(
-                "the running Freefall brain is older than this MCP server and has no status: "
+                "the running SeedDive brain is older than this MCP server and has no status: "
                 "update the app or the brain to the same version, or use freefall_observe"
             ) from None
 

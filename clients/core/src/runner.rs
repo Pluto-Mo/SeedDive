@@ -1,7 +1,7 @@
 //! The command line both client binaries share.
 //!
 //! ```text
-//! freefall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+//! seeddive-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
 //!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
 //!                  [--stay SECONDS]
 //! ```
@@ -106,6 +106,34 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 
 pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--stay SECONDS]";
 
+/// Print a local help page without starting a service, opening a capture
+/// portal or requesting input permissions. Keep machine-readable runs quiet.
+pub fn local_help(args: &[String], name: &str, platform: &str, extra: Option<&str>) -> bool {
+    let [arg] = args else { return false };
+    let version = env!("CARGO_PKG_VERSION");
+    match arg.as_str() {
+        "--version" => println!("SeedDive {version} ({platform})"),
+        "-h" | "--help" => {
+            println!("SeedDive {version}   /   {platform} preview\n");
+            println!("usage: {name} [--text TEXT | --stay SECONDS] [--brain URL]");
+            println!("       [--mode dry-run|background|guide] [--private NAME]");
+            println!("       [--fake] [--seconds N] [--yes]");
+            if let Some(line) = extra {
+                println!("{line}");
+            }
+            println!("\n  dry-run      Preview the plan without clicking or typing (default).");
+            println!("  guide        Ask for guidance. You control the desktop.");
+            println!("  background   Send input to the selected app. Press Esc twice to stop.");
+            println!("\nA task shares the full display unless you select an app with --private.");
+            println!("--fake uses a synthetic desktop. --yes accepts the data recipients.");
+            println!("Without --text or --stay the client checks the connection only.");
+            println!("\nTry  {name} --fake --mode dry-run --text \"find the search field\"");
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
     pid: 4242,
@@ -121,7 +149,7 @@ pub const NO_SCREEN_SENT: &str = "connected, no screen sent (no --text: connecti
 pub const NOT_VERIFIED: &str = "brain not verified: this launch did not start the brain";
 
 /// The binaries' exit code for a run: 0 when the task finished (or there was
-/// no task, only a connection check), 3 when another Freefall's brain refused
+/// no task, only a connection check), 3 when another SeedDive's brain refused
 /// the run, 1 with the reason on stderr otherwise.
 /// Lines already went to stdout, so a failed task still shows its results.
 pub fn exit_code(result: Result<(), String>) -> i32 {
@@ -138,8 +166,8 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
     }
 }
 
-/// The exit code when another Freefall's brain refused this run: the Start
-/// menu entry tells the user to close that Freefall instead of starting a
+/// The exit code when another SeedDive's brain refused this run: the Start
+/// menu entry tells the user to close that SeedDive instead of starting a
 /// second brain that cannot get the port.
 pub const ANOTHER_FREEFALL_EXIT: i32 = 3;
 
@@ -744,17 +772,17 @@ mod tests {
 
         let cases = [
             (
-                "freefall-windows/0.2",
+                "seeddive-windows/0.2",
                 "missing_key",
-                "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Freefall again.",
+                "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start SeedDive again.",
             ),
             (
-                "freefall-linux/0.2",
+                "seeddive-linux/0.2",
                 "missing_key",
-                "No key for OpenRouter. Run export OPENROUTER_API_KEY=<your key>, then start Freefall from that terminal.",
+                "No key for OpenRouter. Run export OPENROUTER_API_KEY=<your key>, then start SeedDive from that terminal.",
             ),
             (
-                "freefall-linux/0.2",
+                "seeddive-linux/0.2",
                 "dry_run_only",
                 "The demo model only runs in dry run.",
             ),

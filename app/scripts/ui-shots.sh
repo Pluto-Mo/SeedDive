@@ -1,16 +1,16 @@
 #!/bin/sh
-# Capture Freefall UI screenshots into ../.scratch/ui/, each cropped to a
-# Freefall-owned window (the demo stage or an app window), never the desktop.
+# Capture SeedDive UI screenshots into ../.scratch/ui/, each cropped to a
+# SeedDive-owned window (the demo stage or an app window), never the desktop.
 #
 #   scripts/ui-shots.sh [overlay|windows|all]
 #
-# Uses `freefall-client overlay-demo` (own backdrop, no input injected) and
+# Uses `seeddive-client overlay-demo` (own backdrop, no input injected) and
 # `FreefallApp --shot NAME` (renders one window offscreen-safe and exits).
 set -eu
 cd "$(dirname "$0")/.."
 OUT="../.scratch/ui"
 mkdir -p "$OUT"
-FREEFALL_CLIENT=".build/debug/freefall-client"
+FREEFALL_CLIENT=".build/debug/seeddive-client"
 APP=".build/debug/FreefallApp"
 WHAT="${1:-all}"
 FRAME="$(mktemp -t ffframe)"

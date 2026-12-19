@@ -59,6 +59,13 @@ enum CatalogRender {
                 state.draft = tr("帮我找到上次会议的纪要", "Find the notes from our last meeting")
                 state.mode = .guide
                 try save("command-guide", ArkBar(state: state, hide: {}, settings: {}))
+                state.privateApp = tr("本机演示用的一个非常长的应用窗口名称", "An application with a very long window name")
+                state.live = true
+                state.arkFrameReady = true
+                state.liveReady = false
+                try save("command-long", ArkBar(state: state, hide: {}, settings: {}))
+                state.live = false
+                state.privateApp = "Safari"
                 state.arkFrameReady = false
                 state.status = .unreachable(tr("本机服务没有响应，请检查连接。", "The local service is unavailable. Check the connection."))
                 state.brainNote = tr("连接已断开。恢复后可继续输入。", "The connection dropped. Reconnect to continue.")
@@ -101,6 +108,13 @@ enum CatalogRender {
                 try save("approval-hidden", DrawShots.decision(CGPoint(x: 628, y: 245), hidden: true))
                 try save("approval-left", DrawShots.decision(CGPoint(x: 0, y: 0), hidden: false))
                 try save("stage", DemoStageView(card: DemoCard()).frame(width: 600, height: 360))
+                state.captureMode = .app
+                state.privateApp = tr("邮件", "Mail")
+                state.arkFrameReady = true
+                state.label = .waiting
+                state.barDetail = tr("已找到收件人，请确认是否发送。", "Recipient found. Review the draft before sending.")
+                try save("desktop", DesktopExample(state: state))
+                state.barDetail = ""
             }
         } catch {
             print("Could not render the view catalog. \(error)")
@@ -150,5 +164,76 @@ private struct PointerStates: View {
                 }
             }
         }.padding(28).background(P.surfaceSunken)
+    }
+}
+
+/// A composition of the real command controls and a synthetic draft. It
+/// appears only in the export catalog. None of these callbacks sends input.
+private struct DesktopExample: View {
+    @ObservedObject var state: AppState
+    @Environment(\.colorScheme) var scheme
+    private var dark: Bool { scheme == .dark }
+
+    var body: some View {
+        HStack(spacing: 47) {
+            VStack(spacing: 0) {
+                OrbitArtwork(size: 243).padding(.bottom, 25)
+                SeedWordmark(size: 38)
+                Text(tr("豆包 Seed 桌面助手", "Doubao Seed for desktop"))
+                    .font(.system(size: 16, weight: .medium)).foregroundStyle(P.ink2).padding(.top, 10)
+            }.frame(width: 339)
+            VStack(spacing: 22) {
+                ArkBar(state: state, hide: {}, settings: {})
+                    .compositingGroup().shadow(color: P.shadow, radius: 20, y: 10)
+                ZStack(alignment: .topLeading) {
+                    mail
+                    GuidePointer(state: .waiting, time: 0, breath: 0)
+                        .offset(x: 396, y: 98)
+                    DecisionBar(summary: tr("将会议纪要发送给林小满？", "Send the meeting notes to Lin?"),
+                                remaining: 3, total: 5, onApprove: { _ in }, onCancel: {})
+                        .frame(width: 522).offset(y: 145)
+                }.frame(width: 522, height: 216, alignment: .topLeading)
+            }.padding(.top, 9)
+        }
+        .frame(width: 1040, height: 510)
+        .background {
+            LinearGradient(colors: [P.surfaceSunken, P.tint, P.surfaceSunken], startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [P.cyan.opacity(dark ? 0.11 : 0.09), .clear], center: .top, startRadius: 20, endRadius: 600)
+            RadialGradient(colors: [P.indigo.opacity(dark ? 0.17 : 0.10), .clear], center: .bottomLeading, startRadius: 2, endRadius: 720)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+
+    private var mail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                SeedMark(size: 18)
+                Text(tr("会议纪要", "Meeting notes")).font(T.headline)
+                Spacer()
+                Image(systemName: "paperclip").foregroundStyle(P.ink2)
+                Text(tr("1 份附件", "1 attachment")).font(T.callout).foregroundStyle(P.ink2)
+            }.padding(.horizontal, 18).frame(height: 42)
+            Rectangle().fill(P.hairline).frame(height: 1)
+            HStack(spacing: 13) {
+                Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(P.accent)
+                    .frame(width: 36, height: 36).background(P.tint, in: Circle())
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("林小满", "Lin Xiaoman")).font(T.headline)
+                    Text(tr("请查收本周设计评审的会议纪要。", "Here are this week’s design review notes."))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 7) {
+                    Image(systemName: "paperplane.fill").font(.system(size: 12))
+                    Text(tr("发送", "Send")).font(T.headline)
+                }
+                .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 34)
+                .background(P.primaryFill, in: RoundedRectangle(cornerRadius: 10))
+                .padding(4).overlay(RoundedRectangle(cornerRadius: 13).stroke(P.accent.opacity(0.74), lineWidth: 1.3))
+            }
+            .padding(.horizontal, 18).frame(height: 89)
+        }.foregroundStyle(P.ink)
+            .frame(width: 465, height: 132).seedSurface(radius: 18)
+            .compositingGroup().shadow(color: P.shadow, radius: 12, y: 6).offset(x: 29, y: 0)
     }
 }

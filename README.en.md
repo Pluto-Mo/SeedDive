@@ -1,63 +1,58 @@
-# SeedDive · Mandarin voice control for Mac
+<h1 align="center"><img src="docs/seeddive/mark.png" alt="" width="40" align="absmiddle"> SeedDive</h1>
 
-> [0.6.0 · macOS desktop / Windows and Linux CLI preview · source builds](docs/base/README.md) · [MCP](MCP-CLIENTS.md) · [PR inventory](docs/base/upstream.md)
+<p align="center">Ask by voice or text. See the next step, decide who clicks, and take over whenever you need to.</p>
+<p align="center"><a href="README.md">中文</a> · <a href="MCP-CLIENTS.md">MCP clients</a> · <a href="docs/design/README.md">Design</a> · <a href="NOTICE.md">License and credits</a></p>
 
-[简体中文](README.md) · [Project website](https://starixs.github.io/SeedDive/en/) · [Installation guide](https://starixs.github.io/SeedDive/en/install/) · [How it works](https://starixs.github.io/SeedDive/en/how-it-works/) · [Source release](https://github.com/starixs/SeedDive/releases/latest)
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/seeddive-desktop-en-dark.png">
+  <img src="assets/seeddive-desktop-en-light.png" width="980" alt="SeedDive showing a desktop command, scope, mode and progress using sample data.">
+</picture></p>
 
-**SeedDive is a Mandarin voice and screen agent for macOS.** Starixs builds it on [Freefall](https://github.com/walidboulanouar/freefall) with ByteDance's Doubao Seed 2.2 Turbo through Volcengine Ark. Ask it to point to a control, preview a plan, or click and type inside the app you share.
+**SeedDive 0.7.0** is a desktop assistant maintained by [Starixs](https://github.com/starixs/SeedDive). This source revision includes a bilingual macOS app and Windows and Linux command-line previews. The images on this page use sample data rendered by the current application. Release packages and recordings from the 0.5.x series show the previous interface.
 
-<p align="center"><a href="https://starixs.github.io/SeedDive/gif/"><img width="460" src="docs/seeddive/preview.gif" alt="The orange assistant finds a fictional contact named Lin Xiaoman and adds a star. The black mouse pointer stays still."></a><br><sub>Illustrative UI animation with fictional contacts. Click to pause or download.</sub></p>
+## Start on a Mac
 
-If you are looking for an **OpenAI Skydive alternative** with Chinese voice input, the Doubao profile needs your own Beijing-region Ark API key and model access. You do not need an OpenAI API key or a ChatGPT subscription. The model service is metered. This is an independent community project.
-
-## Try a single app first
-
-Use macOS 14 or later, Xcode Command Line Tools with Swift 6 or later, Python 3.11+ or uv, and OpenSSL for stable local signing. The installed app is still named **Freefall** and shares settings with upstream Freefall. Quit the other copy and its local service before switching builds.
+Use an Apple silicon Mac with macOS 14 or later, Xcode or Command Line Tools and Python 3.12 or 3.13. From a new checkout, run
 
 ```sh
 git clone https://github.com/starixs/SeedDive.git
 cd SeedDive
-make app-stable
+make app-adhoc
 open -g app/build/FixtureApp.app
 make open
 ```
 
-The build installs dependencies and creates a dedicated signing keychain. Its unlock passphrase is stored in the current user's Freefall application support directory. A one-off `make app` build is also possible. Keep the source checkout and virtual environment.
+The build creates `app/build/SeedDive.app`. The ad hoc signature can require new permissions on each rebuild. For recurring local builds, `make app` uses the stable-signing flow and can create a dedicated local signing keychain.
 
-1. In the model setup or **Settings → Models**, select **Doubao**. Check the model ID `doubao-seed-2-2-turbo-261215`. Save your Ark key locally in Keychain. A fresh install does not select Doubao automatically.
-2. Check the sharing scope **before** consenting. It can default to the entire screen. Choose **one app**, select **FixtureApp** and keep its window visible. Sharing an app can include more than one of its windows.
-3. Screen Recording is needed to see the app. Grant Accessibility to perform actions, Microphone for voice and Input Monitoring for foreground control. Follow any macOS restart prompt.
-4. Switch to **Guide** and type “请指出搜索按钮，不要点击” (point to Search without clicking). Then try **Background** with “在搜索框输入苹果，再点击 Search”. Check the app for `Results for 苹果`.
+1. **Try an offline preview.** Select the scroll-down example. The demonstration uses a synthetic screen, without a key or desktop permissions.
+2. **Choose Doubao Seed.** Open [Volcengine Ark](https://console.volcengine.com/ark) in the Beijing region. Save your own API key to the local Keychain and check access to `doubao-seed-2-2-turbo-261215`. This profile works without an OpenAI key. Other provider profiles have different requirements.
+3. **Share one app.** Choose FixtureApp, read the recipient list, then confirm. With full-screen sharing, the model may receive any visible window. Guide and Dry run can also use real screen data.
+4. **Check permissions.** Grant screen recording, Accessibility and microphone access to SeedDive as needed. Follow the macOS relaunch request if one appears.
+5. **Find the search field.** In Guide, ask “Where is Search? Point to it.” Then try “Type apple and search” in Background. The test window should show `Results for apple`. Verify the result before retrying a task.
 
-## How much control should the desktop agent have?
+## Work by voice or text
 
-| Mode | What you can test |
-| --- | --- |
-| Guide · 指导 | Show or explain a control. You do the clicking. |
-| Dry run · 预演 | See proposed actions without injecting input into the target app. |
-| Background · 后台 | Perform computer use through macOS Accessibility or app-targeted events while the pointer stays put. Support depends on the controls exposed by the app. |
-| Drive · 前台 | Move the real mouse and use the keyboard after explicit permission in Safety. Keep the intended app in front. |
+| Mode | What happens |
+|---|---|
+| Guide | Get an explanation, pointer or annotation. You click. |
+| Dry run | Preview the plan without posting input. |
+| Background | Use controls in the selected app, subject to its Accessibility support. |
+| Drive | Use real mouse and keyboard input after separately allowing and selecting Drive. Move the pointer to take over. |
 
-Hold **Control + Space** to talk and release to submit. For successive spoken commands, click the microphone and wait for the listening state. Local voice activity detection groups audio into utterances. Ark first transcribes the utterance. The planner then receives an up-to-date image for an addressed request. macOS speaks the reply. This path does not open a full-duplex audio socket.
+Hold Control + Space to talk, or use Shift + Command + Space to open the command box. If these are reserved on your Mac, check Settings → Shortcuts. In the floating controls, turn on hands-free voice and wait for the listening indicator. Doubao Live sends a clip to Ark after a pause. For an accepted task it uses a fresh frame and app text. A local speech model keeps hands-free voice off. The Doubao profile uses system speech for spoken replies.
 
-A new utterance can interrupt pending work. The standalone Mandarin phrase “请停一下” asks it to stop the current task. To stop listening as well, use the floating **Stop** button. Double Esc depends on active input monitoring. Actions already completed cannot be undone automatically.
+For a sensitive step, read the action before approving it. Timeout declines the action. Hovering pauses the countdown. **Use Stop or press Esc twice to end the task and turn off the mic.** Stopping cannot undo actions already sent. Saying “stop” can interrupt a task while leaving hands-free voice available.
 
-[Compare the four Mandarin voice tests](https://starixs.github.io/SeedDive/en/voice-tests/) and the [recorded results](docs/seeddive/voice-checks.json). Four of five trials completed on a locally signed 0.5.4 build using synthetic Mandarin and the real Doubao model. Guide marked Search without changing the fixture. The first Drive run lacked a successful acknowledgment. A new trial with a fresh window verified one button press.
+## Other platforms and integrations
 
-## What the four-turn demo shows
+- [Windows x64](clients/windows/README.md) ships a preview client and MSI build. The Start menu launcher defaults to a dry run. [Linux x86_64](clients/README.md) includes an AppImage build with X11, Wayland and AT-SPI support. Both clients accept `--fake` to use synthetic backends.
+- To run the local MCP server from source, use `make venv` and `.venv/bin/seeddive mcp`. There are 11 tools. Existing `freefall_*` identifiers are retained. Check the session with `freefall_status` before requesting a frame, then pair `freefall_run_task` with `freefall_wait_task`. See [client setups](MCP-CLIENTS.md).
+- To build and verify a self-contained macOS image on Apple silicon, use `make dmg` then `make dmg-check`. Without a developer certificate and notarization, macOS may prevent launch. Check the origin and checksum before installing.
 
-[Watch the captioned 38.5-second demo](https://starixs.github.io/SeedDive/demo/) · [Step images and timing](docs/seeddive/DEMO.md) · [Machine-readable results](docs/seeddive/demo-results.json)
+## Upgrading and attribution
 
-In one session, synthetic Mandarin speech asked SeedDive to search for Hangzhou photos, open the second result, favorite it, and check Favorites. The native fixture narrowed five photos to three and ended with exactly one favorite, *West Lake at sunset*. The test checked the actual controls. The video compresses waiting time. The GIF redraws those results. The test used a separate gallery with a restricted set of controls and AI-generated photos. It did not access the system Photos library. This single session cannot establish a general success rate or guarantee latency.
+The app identifier and Keychain service are `com.starixs.SeedDive`. Configure permissions and credentials for this app. Prior keys, history and approvals are left in their original locations. Close any service using the same port. The shared input lock prevents two versions from controlling the desktop concurrently.
 
-## Inspect the implementation
+The [base branch](https://github.com/starixs/SeedDive/tree/base) preserves the pre-redesign source based on [Freefall v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0), six subsequent mainline commits and selected contributions. Consult the [integration ledger](docs/base/upstream.md) for pinned sources and author credits. The [original benchmarks](BENCHMARKS.md) and [earlier album demonstration](docs/seeddive/DEMO.md) describe their own builds.
 
-The optional [SeedDive setup skill](skills/seeddive-mac-guide/SKILL.md) helps compatible tools explain permissions, configuration and test evidence. The [downloadable guide](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide.zip) includes no executable scripts or credentials.
-
-- [Doubao Seed computer-use provider](src/freefall/providers/ark.py) handles Volcengine Ark Responses, multimodal inputs and plan generation.
-- [Doubao voice interruption (barge-in)](src/freefall/live/ark.py) starts at local speech onset. The [interruption tests](tests/test_ark_live.py) check that late transcripts and canceled plans cannot replay a command. [Stop phrase tests](tests/test_voice_e2e.py) cover both push-to-talk and continuous voice input.
-- [Native Swift client](app/Sources/FreefallClient) and [Mandarin controls](app/Sources/FreefallApp/ArkBar.swift) connect to the local [Python execution loop](src/freefall/brain/loop.py).
-
-Read [security and privacy](SECURITY.md) before using sensitive windows. Voice, screenshots, interface labels and context can leave your Mac. Keep risk confirmations on. Never post an API key or personal screen capture in an issue.
-
-Starixs maintains this source-available distribution. The [PolyForm Noncommercial 1.0.0 license](LICENSE) covers additions the licensors can license under it. Freefall and earlier MIT grants are preserved. See [the scope of each license](NOTICE.md) and [the upstream MIT notice](LICENSES/Freefall-MIT.txt). The maintainer contributed to Freefall and submitted the Doubao work as separate proposals for [planning and push-to-talk](https://github.com/walidboulanouar/freefall/pull/396) and [interruptible Live voice](https://github.com/walidboulanouar/freefall/pull/988). The two projects have separate release histories. See the [five co-authored commits](README.md#credits), including [the upstream author’s credit for #1307](https://github.com/walidboulanouar/freefall/issues/1307#issuecomment-7787672865) and [the maintainer’s confirmation for #1118](https://github.com/walidboulanouar/freefall/pull/1118#issuecomment-7774644832).
+This is an independent community project. Starixs additions are subject to [PolyForm Noncommercial 1.0.0](LICENSE) where applicable. Existing [MIT grants](LICENSES/Freefall-MIT.txt) remain in force. See [NOTICE](NOTICE.md).

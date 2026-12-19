@@ -1,4 +1,4 @@
-"""Build helper for Freefall.dmg: the bundled brain, its signature, the notary plan.
+"""Build helper for SeedDive.dmg: the bundled brain, its signature, the notary plan.
 
 Called by scripts/build_dmg.sh; each step is a subcommand so it can be run
 and tested on its own:
@@ -58,7 +58,7 @@ LOCK = ROOT / "scripts" / "brain-lock.txt"  # every wheel the brain installs, by
 WINDOWS_LOCK = ROOT / "scripts" / "brain-lock-windows.txt"
 WINDOWS_PY_MINOR = "3.13"
 INDEX_URL = "https://pypi.org/simple"
-BRAIN_DIR = "Contents/Resources/brain"  # inside Freefall.app
+BRAIN_DIR = "Contents/Resources/brain"  # inside SeedDive.app
 PY_REL = "python/bin/python3"  # inside BRAIN_DIR; BrainLaunch.swift uses the same path
 PY_MINOR = ".".join(RUNTIME["python"].split(".")[:2])
 
@@ -675,7 +675,7 @@ def sign(app: Path, identity: str | None, work: Path) -> None:
             stderr=subprocess.DEVNULL,
         )
     subprocess.run(codesign_args(identity, ents) + [str(p) for p in exes], check=True, stderr=subprocess.DEVNULL)
-    app_ents = ROOT / "app/Resources/Freefall.entitlements"
+    app_ents = ROOT / "app/Resources/SeedDive.entitlements"
     subprocess.run(codesign_args(identity, app_ents) + [str(app)], check=True, stderr=subprocess.DEVNULL)
     subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
     log(

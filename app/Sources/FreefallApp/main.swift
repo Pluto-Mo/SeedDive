@@ -5,14 +5,14 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Freefall: menu-bar app. The Drop lives on screen; this shell is the quiet
+// SeedDive: menu-bar app. The Drop lives on screen; this shell is the quiet
 // utility around it (popover, onboarding, settings, history).
 //
-//   Freefall.app                      normal launch
+//   SeedDive.app                      normal launch
 //   FreefallApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
 //                                     render one window with sample data for screenshots
 //                                     (no brain connection, no microphone, no prompts)
-//   Freefall --self-test DIR          onboarding to the Demo model and a dry run with the
+//   SeedDive --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
 //   FreefallApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: tr("退出 SeedDive", "Quit Freefall"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: tr("退出 SeedDive", "Quit SeedDive"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        item.button?.setAccessibilityLabel("Freefall")
+        item.button?.setAccessibilityLabel("SeedDive")
         statusItem = item
 
         popover.behavior = .transient
@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
-        state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
+        state.recordStatus()  // what `seeddive-client doctor` reports for this app, not for a terminal
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
         // or without a key is offered the ChatGPT plan without opening Settings.
         // A provider the user never chose is the first model that works here
@@ -147,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening Freefall again (Dock, Finder, Spotlight) opens the command box,
+    /// Opening SeedDive again (Dock, Finder, Spotlight) opens the command box,
     /// so it is reachable even when the menu-bar icon hides behind the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !state.onboarded { show("onboarding") } else { openCommandBox() }
@@ -240,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var panelWatch: [NSObjectProtocol] = []
 
     /// The floating command box, on `screen` or else the screen the pointer
-    /// is on, sized for it and placed inside its visible frame. Freefall is
+    /// is on, sized for it and placed inside its visible frame. SeedDive is
     /// made the active app first, so typing and Esc go to the box even when
     /// it opens from a menu-bar click (or the popover fallback) while
     /// another app is in front.
@@ -260,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
         let p = NSPanel(contentViewController: host)
         p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "Freefall"
+        p.title = "SeedDive"
         p.titleVisibility = .hidden
         p.titlebarAppearsTransparent = true
         p.level = .floating
@@ -385,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
-        let title = NSMenuItem(title: "SeedDive  " + Freefall.version, action: nil, keyEquivalent: "")
+        let title = NSMenuItem(title: "SeedDive  " + SeedDive.version, action: nil, keyEquivalent: "")
         title.image = SeedMark.menuIcon(active: false)
         title.isEnabled = false
         m.addItem(title)
@@ -401,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             check.isEnabled = u.menuEnabled
             m.addItem(check)
             if let old = u.installer.rollbackVersion {
-                let back = NSMenuItem(title: tr("退回 SeedDive \(old)…", "Go back to Freefall \(old)…"), action: #selector(UpdateController.rollbackAction),
+                let back = NSMenuItem(title: tr("退回 SeedDive \(old)…", "Go back to SeedDive \(old)…"), action: #selector(UpdateController.rollbackAction),
                                       keyEquivalent: "")
                 back.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
                 back.target = u
@@ -413,7 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         settings.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
         settings.target = self
         m.addItem(settings)
-        let exit = m.addItem(withTitle: tr("退出 SeedDive", "Quit Freefall"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let exit = m.addItem(withTitle: tr("退出 SeedDive", "Quit SeedDive"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         exit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
         return m
     }
@@ -451,7 +451,7 @@ enum AppWindows {
     static func make(_ name: String, state: AppState, onboardingDone: @escaping () -> Void = {}) -> NSWindow {
         let view: AnyView
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
-        var title = "Freefall"
+        var title = "SeedDive"
         switch name {
         case "onboarding":
             // A first run picks up where it left off (a relaunch for Screen
@@ -472,25 +472,41 @@ enum AppWindows {
             style.insert(.fullSizeContentView)
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
-            title = tr("确认共享范围", "What Freefall sends")
+            title = tr("确认共享范围", "What SeedDive sends")
         default:
             view = AnyView(PopoverView(state: state).background(.regularMaterial))
         }
+        return window(view, title: title, style: style)
+    }
+
+    /// Switching a titled window to full-size content after creation used
+    /// to leave an extra title-bar strip under the SwiftUI hierarchy.
+    static func window<V: View>(_ view: V, title: String = "SeedDive",
+                                style: NSWindow.StyleMask = [.titled, .fullSizeContentView]) -> NSWindow {
         let host = NSHostingController(rootView: view)
-        let w = NSWindow(contentViewController: host)
-        w.styleMask = style
-        w.title = title
-        w.backgroundColor = NSColor(P.surface)
-        if name == "onboarding" {
-            w.titlebarAppearsTransparent = true
-            w.titleVisibility = .hidden
+        let fillsTitleBar = style.contains(.fullSizeContentView)
+        if fillsTitleBar { host.safeAreaRegions = [] }
+        let size = host.view.fittingSize
+        if fillsTitleBar { host.sizingOptions = [] }
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
+        window.title = title
+        window.backgroundColor = NSColor(P.surface)
+        if fillsTitleBar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
         }
-        if name == "settings" || name == "history" {
-            // Quiet chrome like the mock: no visible title, content runs under the bar.
-            w.titleVisibility = .hidden
-            w.titlebarAppearsTransparent = true
-        }
-        return w
+        window.contentViewController = host
+        if fillsTitleBar { window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false) }
+        return window
+    }
+
+    static func replaceStep<V: View>(_ next: V, in window: NSWindow) {
+        let host = NSHostingController(rootView: next)
+        host.safeAreaRegions = []
+        host.sizingOptions = []
+        let frame = window.frame
+        window.contentViewController = host
+        window.setFrame(frame, display: false)
     }
 }
 

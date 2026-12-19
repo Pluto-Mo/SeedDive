@@ -18,7 +18,7 @@ enum DrawMetrics {
     /// with the gap after it.
     static let mark: CGFloat = 16
     static let markSpan: CGFloat = 21
-    /// The "Freefall" header line on note and answer cards.
+    /// The "SeedDive" header line on note and answer cards.
     static let cardHeader: CGFloat = 25
 
     static func textSize(_ s: String, font: NSFont, width: CGFloat = 1000) -> CGSize {

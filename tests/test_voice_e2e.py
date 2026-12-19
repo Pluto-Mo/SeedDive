@@ -82,6 +82,12 @@ def test_noise_tags_are_not_a_request():
         "Stop, stop.",
         "please stop",
         "Freefall, stop.",
+        "SeedDive, stop.",
+        "Hey Seed Dive, stop.",
+        "SeedDive，停一下。",
+        "SeedDive请停止。",
+        "Seed Dive，停停停！",
+        "Freefall，請停一下。",
         "stop it",
         "Cancel.",
         "never mind",
@@ -102,7 +108,7 @@ def test_noise_tags_are_not_a_request():
         "停一下！",
         "停一停",
         "先停一下。",
-        "Freefall，請停一下。",
+        "SeedDive，請停一下。",
         "请停一下",
         "请停止。",
         "請停止",
@@ -123,6 +129,11 @@ def test_stop_words(text):
     "text",
     [
         "stop the timer",
+        "SeedDive, stop the timer.",
+        "SeedDive，停止播放",
+        "SeedDive请不要停止",
+        "SeedDive，输入停一下",
+        "SeedDivers stop",
         "停止播放",
         "请不要停止。",
         "先停一下音乐",
@@ -348,7 +359,7 @@ def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisp
 
 def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkeypatch):  # noqa: F811
     """Check 5: whisper mishears a 480 wpm request; it is planned like any
-    other request (push to talk is addressed to Freefall) and nothing breaks."""
+    other request (push to talk is addressed to SeedDive) and nothing breaks."""
     as_brain_host(monkeypatch, "macos")
     whisper.text = RECORDED["en_fast"]
 

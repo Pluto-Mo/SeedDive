@@ -1,36 +1,30 @@
 # SeedDive by Starixs
 
-Source 0.6.0 supports macOS, Windows and Linux. Windows and Linux are CLI previews. The 0.5.4 recordings and packages predate this source revision.
+SeedDive 0.7.0 is a source revision for macOS, Windows and Linux. The graphical client runs on macOS. Windows and Linux are CLI previews. SeedDive is maintained independently of the upstream Freefall project.
 
-> SeedDive 是一款基于 Freefall 的 macOS 中文桌面助手。字节豆包 Seed 看共享应用，听普通话，指引操作或按授权点击和输入。
-> SeedDive is a Mandarin voice and screen agent for macOS. It uses ByteDance Doubao Seed through Volcengine Ark for computer use. Starixs maintains it independently of Freefall.
+## Product
 
-## Identity and scope
+- [Current source and Chinese guide](https://github.com/starixs/SeedDive)
+- [English introduction](https://github.com/starixs/SeedDive/blob/main/README.en.md)
+- [Setup for Doubao on macOS](https://github.com/starixs/SeedDive/blob/main/DOUBAO.zh-CN.md)
+- [Windows client](https://github.com/starixs/SeedDive/blob/main/clients/windows/README.md)
+- [Linux and shared client options](https://github.com/starixs/SeedDive/blob/main/clients/README.md)
+- [MCP setup](https://github.com/starixs/SeedDive/blob/main/MCP-CLIENTS.md)
 
-- [SeedDive project website](https://starixs.github.io/SeedDive/): Chinese overview of the macOS desktop agent.
-- [English overview](https://starixs.github.io/SeedDive/en/): capabilities, limitations and first use.
-- [Source repository](https://github.com/starixs/SeedDive): Starixs distribution based on Freefall. The installed app still displays Freefall.
-- [Release 0.5.4](https://github.com/starixs/SeedDive/releases/tag/v0.5.4-nc.1): source build for macOS 14 or later.
-- [License scope](https://github.com/starixs/SeedDive/blob/main/NOTICE.md): Starixs additions are subject to PolyForm Noncommercial 1.0.0 where licensable. Existing MIT grants, including Freefall, remain in force.
-- [Upstream project](https://github.com/walidboulanouar/freefall): distinct project. The SeedDive maintainer submitted [the Doubao integration](https://github.com/walidboulanouar/freefall/pull/396).
+The macOS application is SeedDive.app. Its bundle identifier and Keychain service are com.starixs.SeedDive. First-run disclosures precede screen sharing. New users can choose a synthetic local example. Select Doubao Seed 2.2 Turbo with doubao-seed-2-2-turbo-261215 and an authorized Volcengine Ark Beijing API key for the Seed profile. Other providers are optional. Language follows the system and the SEEDDIVE_LANGUAGE override. Voice transcription and response language are separate settings.
 
-## Setup and use
+Guide explains, Dry run previews, Background uses app controls and Drive uses the device's real input. Stop or double Escape cancels work and closes the microphone. A timeout declines an unapproved operation. Doubao Live sends an audio clip after a pause and uses a current frame when a request is accepted. It can be interrupted. Guide and Dry run can still send real screen data to a chosen service.
 
-- [Mac 安装与火山方舟设置](https://starixs.github.io/SeedDive/install/): 选择 Doubao，在同意共享前选择 FixtureApp，先用指导模式测试。新安装可能默认共享全屏。
-- [Install on macOS](https://starixs.github.io/SeedDive/en/install/): use an authorized Beijing-region Ark API key for doubao-seed-2-2-turbo-261215. Usage can incur charges. This profile needs no OpenAI API key or ChatGPT subscription.
-- [工作原理](https://starixs.github.io/SeedDive/how-it-works/): 指导、预演、后台、前台。连续语音在 Mac 上按停顿分句。单独说「请停一下」取消本轮，点浮窗停止按钮关麦。
-- [How it works](https://starixs.github.io/SeedDive/en/how-it-works/): Guide, Dry run, Background and Drive. Local voice detection splits audio into utterances for the Ark Responses API. macOS performs actions and speaks replies.
-- [Privacy](https://github.com/starixs/SeedDive/blob/main/SECURITY.md): task content can include audio, screenshots, control text and context sent to Ark. Local history can also contain instructions.
+The MCP server exposes 11 tools. Their identifiers retain the freefall_ prefix for compatibility. freefall_status reports service state without a screenshot. freefall_wait_task waits for one submitted task. A timeout alone is not a reason to execute an action twice.
 
-## Evidence
+## Source and evidence
 
-- [豆包中文语音控制 Mac 的四模式实测](https://starixs.github.io/SeedDive/voice-tests/). 指导、预演、后台和前台的窗口验证，包含未完成的两次试验、语音打断及外接屏恢复。
-- [Mandarin voice control on a Mac](https://starixs.github.io/SeedDive/en/voice-tests/). Development tests, observed actions and scope. The interface uses utterance-based processing with a default 700 ms pause.
-- [Voice and display test data](https://starixs.github.io/SeedDive/voice-tests/observations.json). Separate real-model fixture trials from 0.5.4 offline audio checks. Recorded durations include the command and network waits.
-- [四句中文旅拍相册实测](https://starixs.github.io/SeedDive/demo/): one observed session with synthetic Mandarin controlling a native test gallery. Search Hangzhou, open result two, favorite the photo and inspect Favorites. The video shortens the waits.
-- [JSON test record](https://starixs.github.io/SeedDive/demo/results.json): exact utterances, observed state, actions and timing for that session.
-- [GIFs](https://starixs.github.io/SeedDive/gif/): fictional contact UI and animated reconstruction of the four-step gallery run. Their durations are illustrative.
+- [Privacy and safety](https://github.com/starixs/SeedDive/blob/main/SECURITY.md)
+- [Interface principles](https://github.com/starixs/SeedDive/blob/main/docs/design/README.md)
+- [Source inventory](https://github.com/starixs/SeedDive/blob/main/docs/design/inventory.md)
+- [Pre-redesign branch](https://github.com/starixs/SeedDive/tree/base)
+- [Open contribution references](https://github.com/starixs/SeedDive/blob/main/docs/base/upstream.md)
+- [Historical album walkthrough](https://github.com/starixs/SeedDive/blob/main/docs/seeddive/DEMO.md)
+- [License scope and attribution](https://github.com/starixs/SeedDive/blob/main/NOTICE.md)
 
-## Optional guide
-
-- [SeedDive setup skill](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide/SKILL.md): documentation for compatible agents. Covers first-run checks, the four modes and the limits of the recorded demonstration. No executable scripts.
+Version 0.5.x recordings and upstream benchmarks predate the 0.7.0 UI. Treat them as historical results. The upstream project retains its MIT license. Where Starixs can license its additions, PolyForm Noncommercial 1.0.0 applies.

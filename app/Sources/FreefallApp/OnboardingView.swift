@@ -260,8 +260,8 @@ struct OnboardingView: View {
         case .share: return Copy(title: tr("选择共享范围", "What is sent, and to whom"), subtitle: tr("确认接收方与共享内容后，才能发送第一张画面。", "Nothing leaves your Mac until you agree."))
         case .permissions:
             return grantedCount == 3
-                ? Copy(title: tr("权限已就绪", "All allowed"), subtitle: tr("屏幕、操作和语音权限均已开启。", "Freefall can see, hear and act. Nothing more to do here."))
-                : Copy(title: tr("按需开启系统权限", "Let Freefall see, hear and act"), subtitle: tr("尚未授权的功能可稍后开启。需要重启时，会从这一步继续。", "Allowed ones fold away. Each button opens the right page in System Settings."))
+                ? Copy(title: tr("权限已就绪", "All allowed"), subtitle: tr("屏幕、操作和语音权限均已开启。", "SeedDive can see, hear and act. Nothing more to do here."))
+                : Copy(title: tr("按需开启系统权限", "Let SeedDive see, hear and act"), subtitle: tr("尚未授权的功能可稍后开启。需要重启时，会从这一步继续。", "Allowed ones fold away. Each button opens the right page in System Settings."))
         case .voice: return Copy(title: tr("选一种说话方式", "Talk to it"), subtitle: tr("按住快捷键说一句，或在工作面板中开启连续语音。", "Pick a speech model to keep your voice on this Mac. Answers appear written on screen."))
         case .practice: return Copy(title: tr("试试第一条指令", "Try it safely"), subtitle: tr("左侧是模拟通讯录。先看演示，再决定是否在自己的屏幕上预演。", "Optional. A practice app, right here; nothing on your Mac is touched."))
         }
@@ -424,7 +424,7 @@ struct OnboardingView: View {
             .buttonStyle(current ? AnyButtonStyle(SetupPrimaryButton()) : AnyButtonStyle(SetupSecondaryButton()))
             .disabled(isMic && mic.requesting)
             .obControl(isMic && mic.status == .notDetermined ? tr("允许\(p.name)", "Allow \(p.name)") : tr("打开\(p.name)系统设置", "Open System Settings for \(p.name)"),
-                       hint: isMic && mic.status == .notDetermined ? tr("系统将询问是否允许。", "macOS asks you once") : tr("在隐私与安全性中的\(p.name)页面允许 SeedDive。", "Opens Privacy & Security > \(p.name). Turn on Freefall there."))
+                       hint: isMic && mic.status == .notDetermined ? tr("系统将询问是否允许。", "macOS asks you once") : tr("在隐私与安全性中的\(p.name)页面允许 SeedDive。", "Opens Privacy & Security > \(p.name). Turn on SeedDive there."))
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14).fill(current ? SetupTheme.cardOn : SetupTheme.card))
@@ -433,7 +433,7 @@ struct OnboardingView: View {
 
     var micNote: String? {
         switch mic.status {
-        case .denied: return tr("请在系统设置的「隐私与安全性 → 麦克风」中允许 SeedDive。", "Turn on Freefall in Privacy & Security > Microphone.")
+        case .denied: return tr("请在系统设置的「隐私与安全性 → 麦克风」中允许 SeedDive。", "Turn on SeedDive in Privacy & Security > Microphone.")
         case .restricted: return tr("这台 Mac 限制了麦克风访问。", "Your Mac restricts microphone access.")
         default: return nil
         }
@@ -450,7 +450,7 @@ struct OnboardingView: View {
                 .buttonStyle(SetupSecondaryButton())
                 .disabled(guide.running)
                 .obControl(guide == .idle ? tr("开始演示", "Show me") : tr("再看一次", "Run again"),
-                           hint: tr("演示仅使用旁边的模拟通讯录，不会操作这台 Mac。", "Freefall searches a practice directory in the picture above. Nothing on your Mac is touched."))
+                           hint: tr("演示仅使用旁边的模拟通讯录，不会操作这台 Mac。", "SeedDive searches a practice directory in the picture above. Nothing on your Mac is touched."))
                 Text(guide.caption).font(.system(.body, weight: .medium)).foregroundStyle(SetupTheme.ink2)
                     .obLabel(tr("练习，\(guide.caption)", "Practice: \(guide.caption)"))
             }
@@ -461,7 +461,7 @@ struct OnboardingView: View {
                 .buttonStyle(SetupTextButton(accent: true))
                 .disabled(!flow.maySend(facts) || state.demo == .running)
                 .obControl(hasKey ? tr("在我的屏幕上预演", "Try a dry run on your own screen") : tr("在我的屏幕上预演向下滚动", "Try \(AppState.instantDemoText) on your screen"),
-                           hint: tr("所选模型会根据真实屏幕规划操作，不会实际点击。", "Dry run: Freefall looks and plans on your real screen, and clicks nothing. Uses the model you picked."))
+                           hint: tr("所选模型会根据真实屏幕规划操作，不会实际点击。", "Dry run: SeedDive looks and plans on your real screen, and clicks nothing. Uses the model you picked."))
                 if let line = demoLine { Text(line).font(.callout).foregroundStyle(SetupTheme.ink2).lineLimit(2) }
             }
             HStack(spacing: 12) {
@@ -480,12 +480,12 @@ struct OnboardingView: View {
                             : tr("确认已关闭，可在「设置 → 安全」重新开启。", "Asking first is off. Turn it on in Settings > Safety."))
             }
             VStack(spacing: 10) {
-                SetupSwitch(title: tr("登录时启动 SeedDive", "Open Freefall at login"), detail: launchNote,
+                SetupSwitch(title: tr("登录时启动 SeedDive", "Open SeedDive at login"), detail: launchNote,
                          isOn: Binding(get: { launchAtLogin }, set: { on in
                              state.loginItem.set(on)
                              launchAtLogin = state.loginItem.isOn
                              launchNote = state.loginItem.note
-                         }), hint: tr("登录时启动 SeedDive。", "Starts Freefall when you log in"))
+                         }), hint: tr("登录时启动 SeedDive。", "Starts SeedDive when you log in"))
                 SetupSwitch(title: tr("记住最近的任务", "Remember my recent tasks"), detail: tr("内容保存在本机，每次请求会附带简短摘要。", "Kept on this Mac. A short summary goes with each request."),
                          isOn: $state.companion.memoryEnabled, hint: tr("将最近任务和偏好记在本机。", "Memory of your recent tasks and stated preferences"))
             }
@@ -510,11 +510,11 @@ struct OnboardingView: View {
     /// Only a shortcut that works on this Mac is offered; a clash is said plainly.
     var openLine: some View {
         let open = state.workingOpenShortcut
-        let fallback = tr("通过菜单栏图标或从访达打开 SeedDive。", "Open Freefall any time from its menu-bar icon, or open the app again from Finder.")
+        let fallback = tr("通过菜单栏图标或从访达打开 SeedDive。", "Open SeedDive any time from its menu-bar icon, or open the app again from Finder.")
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if let open { SeedKeycap(text: open.display) }
-                Text(open == nil ? fallback : tr("从任意应用打开指令面板。", "opens Freefall from any app, even when its menu-bar icon is hidden."))
+                Text(open == nil ? fallback : tr("从任意应用打开指令面板。", "opens SeedDive from any app, even when its menu-bar icon is hidden."))
                     .font(.system(.body, weight: .semibold)).foregroundStyle(SetupTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -525,7 +525,7 @@ struct OnboardingView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .obLabel((open.map { tr("按 \($0.display) 从任意应用打开指令面板。", "Press \($0.words) to open Freefall from any app, even when its menu-bar icon is hidden.") }
+        .obLabel((open.map { tr("按 \($0.display) 从任意应用打开指令面板。", "Press \($0.words) to open SeedDive from any app, even when its menu-bar icon is hidden.") }
                   ?? fallback) + (state.openShortcutNote.map { " " + $0 } ?? ""))
     }
 

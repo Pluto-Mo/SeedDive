@@ -6,17 +6,17 @@ license: "PolyForm Noncommercial 1.0.0. See https://github.com/starixs/SeedDive/
 
 # SeedDive for Mac
 
-Answer in the user's language. Use the [Starixs source repository](https://github.com/starixs/SeedDive) to identify the distribution. The app, macOS privacy entries and CLI still use the name Freefall. When a user has both versions, check which build and service they mean. Distinguish changes in SeedDive from features accepted upstream.
+Answer in the user's language. Use the [Starixs source repository](https://github.com/starixs/SeedDive) to identify the distribution. Version 0.7.0 uses SeedDive.app and the com.starixs.SeedDive identity, with seeddive for the CLI. Older builds can display Freefall. When a user has both versions, check which build and service they mean. Distinguish changes in SeedDive from features accepted upstream.
 
 ## Match the user's goal
 
 For an explanation, describe the relevant feature and point to its source. Avoid changing settings, starting the app or calling a model in response to an information request. For a setup or test, use the scope the user authorized. This guide supplies no credentials or permissions.
 
-- [安装与权限](https://starixs.github.io/SeedDive/install/) · [Install on macOS](https://starixs.github.io/SeedDive/en/install/)
+- [安装与权限](https://github.com/starixs/SeedDive/blob/main/DOUBAO.zh-CN.md) · [Install on macOS](https://github.com/starixs/SeedDive/blob/main/README.en.md)
 - [分句、打断和数据去向](https://starixs.github.io/SeedDive/how-it-works/) · [How it works](https://starixs.github.io/SeedDive/en/how-it-works/)
 - [Current release](https://github.com/starixs/SeedDive/releases/latest) · [License boundaries](https://github.com/starixs/SeedDive/blob/main/NOTICE.md)
 
-For 0.5.4, check macOS 14+, Swift 6+, Python 3.11+ or uv, and OpenSSL for stable signing. The stable build creates a local signing keychain. The installed service path shares the Freefall application support directory. A one-off build uses `make app`. Follow the guide corresponding to the user's build before suggesting commands.
+For 0.7.0, check macOS 14+, Swift 6+, and Python 3.12 or 3.13. A one-off local build uses `make app-adhoc`. The stable build may create a dedicated signing keychain. SeedDive uses its own Application Support directory. Existing credentials and grants do not migrate automatically. Follow the guide corresponding to the user's build before suggesting commands.
 
 ## Diagnose the smallest failing step
 

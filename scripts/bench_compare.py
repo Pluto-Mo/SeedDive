@@ -1,4 +1,4 @@
-"""Compare two raw Freefall benchmark reports without discarding failed trials."""
+"""Compare two raw SeedDive benchmark reports without discarding failed trials."""
 
 from __future__ import annotations
 

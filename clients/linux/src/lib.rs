@@ -1,4 +1,4 @@
-//! Freefall client for Linux.
+//! SeedDive client for Linux.
 //!
 //! The session, protocol, safety and privacy rules come from
 //! `freefall-client-core`. This crate adds the Linux backends:
@@ -59,7 +59,7 @@ use freefall_client_core::session::UserMonitor;
 use crate::monitor::ChannelMonitor;
 
 pub const CLIENT_NAME: &str = concat!(
-    "freefall-linux/",
+    "seeddive-linux/",
     env!("CARGO_PKG_VERSION_MAJOR"),
     ".",
     env!("CARGO_PKG_VERSION_MINOR")
@@ -72,7 +72,7 @@ pub fn disclosure(a: &Args) -> String {
         None => "your full screen (display 1)".into(),
     };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
+        "SeedDive is sharing {what} with the brain at {} until this run ends. \
          Press Esc twice to stop everything (on Wayland: the stop shortcut you confirm).",
         a.brain
     )
@@ -171,6 +171,9 @@ pub fn user_monitor(mut monitor: ChannelMonitor) -> UserMonitor {
 /// Linux backends (Linux only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if runner::local_help(&args, "seeddive-linux", "Linux", Some(MAX_WIDTH_USAGE)) {
+        return 0;
+    }
     let (args, max_width) = match take_max_width(args) {
         Ok(split) => split,
         Err(e) => {
@@ -418,7 +421,7 @@ mod tests {
 
     #[test]
     fn client_name_reports_the_package_release() {
-        let release = CLIENT_NAME.strip_prefix("freefall-linux/").unwrap();
+        let release = CLIENT_NAME.strip_prefix("seeddive-linux/").unwrap();
         assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
     }
 

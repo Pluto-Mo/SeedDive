@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seeddive"
-version = "0.6.0"
+version = "0.7.0"
 description = "SeedDive by Starixs brings Doubao Seed desktop control to macOS, with Windows and Linux preview clients"
 maintainers = [{ name = "Starixs" }]
 keywords = [
@@ -91,7 +91,7 @@ Changelog = "https://github.com/starixs/SeedDive/releases"
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
 # On-device speech-to-text (audio/local_speech.py), about 121 MB. Not in the
-# default dependencies: Freefall.dmg's brain ships with these pins (hashed in
+# default dependencies: SeedDive.dmg's brain ships with these pins (hashed in
 # scripts/brain-lock.txt) and install.sh adds them on Python 3.12 or 3.13.
 # Nothing installs them at runtime. onnx-asr has the preprocessing and
 # decoding of each model family. 1.23.2 is the last ONNX Runtime with Intel

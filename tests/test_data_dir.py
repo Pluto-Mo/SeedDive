@@ -1,4 +1,4 @@
-"""~/.freefall holds the brain's control socket, so it must stay private (0700)."""
+"""~/.seeddive holds the brain's control socket, so it must stay private (0700)."""
 
 import ntpath
 import os
@@ -22,17 +22,17 @@ def home(tmp_path, monkeypatch):
 
 
 def test_task_store_creates_a_private_data_dir(home):
-    TaskStore(home / ".freefall" / "tasks.sqlite").close()
-    assert mode(home / ".freefall") == 0o700
+    TaskStore(home / ".seeddive" / "tasks.sqlite").close()
+    assert mode(home / ".seeddive") == 0o700
 
 
 def test_cli_then_brain_works_on_a_fresh_home(home):
     # Check Windows home resolution even on POSIX runners.
     assert ntpath.expanduser("~") == str(home)
-    TaskStore(home / ".freefall" / "tasks.sqlite").close()
+    TaskStore(home / ".seeddive" / "tasks.sqlite").close()
     endpoint = "control-8765.json" if sys.platform == "win32" else "control-8765.sock"
     path = socket_path(8765)
-    expected = home / ".freefall" / endpoint
+    expected = home / ".seeddive" / endpoint
     if sys.platform == "win32" or len(os.fsencode(expected)) <= 103:
         assert path == expected
     else:
@@ -42,19 +42,19 @@ def test_cli_then_brain_works_on_a_fresh_home(home):
 
 
 def test_brain_tightens_a_dir_others_could_only_read(home):
-    (home / ".freefall").mkdir(mode=0o755)
-    (home / ".freefall").chmod(0o755)
+    (home / ".seeddive").mkdir(mode=0o755)
+    (home / ".seeddive").chmod(0o755)
     socket_path(8765)
-    assert mode(home / ".freefall") == 0o700
+    assert mode(home / ".seeddive") == 0o700
 
 
 @pytest.mark.parametrize("unsafe", [0o775, 0o777, 0o757])
 def test_brain_still_refuses_a_dir_others_could_write(home, unsafe):
-    (home / ".freefall").mkdir()
-    (home / ".freefall").chmod(unsafe)
+    (home / ".seeddive").mkdir()
+    (home / ".seeddive").chmod(unsafe)
     with pytest.raises(PermissionError):
         socket_path(8765)
-    assert mode(home / ".freefall") == unsafe
+    assert mode(home / ".seeddive") == unsafe
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows uses a protected endpoint file")

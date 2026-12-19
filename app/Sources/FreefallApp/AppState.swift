@@ -212,7 +212,7 @@ final class AppState: ObservableObject {
     var pickingFirstModel = false
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
-    /// on). Off: Freefall asks only before quitting an app or closing a window
+    /// on). Off: SeedDive asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
@@ -251,7 +251,7 @@ final class AppState: ObservableObject {
     /// mode, only `privateApp`'s windows.
     @Published var captureMode: CaptureMode { didSet { defaults.set(captureMode.rawValue, forKey: "captureMode"); captureChanged(oldValue != captureMode) } }
     @Published var privateApp: String { didSet { defaults.set(privateApp, forKey: "privateApp"); captureChanged(oldValue != privateApp && captureMode == .app) } }
-    /// The companies the user accepted in the disclosure (what Freefall
+    /// The companies the user accepted in the disclosure (what SeedDive
     /// sends, and to whom). Stored as a set, so turning Live on or switching
     /// the model to a company not in it asks again before any frame or audio
     /// goes there.
@@ -284,7 +284,7 @@ final class AppState: ObservableObject {
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
     /// Off by default: until it is on, or the user clicks "Check for Updates...",
-    /// Freefall makes no update request. It only tells; it never downloads by itself.
+    /// SeedDive makes no update request. It only tells; it never downloads by itself.
     @Published var updateDaily: Bool { didSet { defaults.set(updateDaily, forKey: "updateDailyCheck") } }
     /// Set by the update controller: one line in the popover when the daily check found a release.
     @Published var updateNote: String?
@@ -362,7 +362,7 @@ final class AppState: ObservableObject {
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
     /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
     @Published var talkMovedNote: String?
-    /// The latest answer Freefall gave in words (Copy / Insert).
+    /// The latest answer SeedDive gave in words (Copy / Insert).
     @Published var answer: String?
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
@@ -512,7 +512,7 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async { self.connect() }  // connect() still waits for the disclosure
         }
     }
-    /// Writes what the app found for `freefall-client doctor`; replaced in tests so no file is written.
+    /// Writes what the app found for `seeddive-client doctor`; replaced in tests so no file is written.
     var recordReadiness: (InputReadiness.Status) -> Void = { InputReadiness.write($0) }
     /// `--self-test` sessions: no screen capture (plain gray frames instead),
     /// no input tap, no Drop flight and no voice, so its dry run asks for no
@@ -573,7 +573,7 @@ final class AppState: ObservableObject {
             companion = CompanionSettings.load(from: d)
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
-        brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
+        brainURL = d.string(forKey: "brainURL") ?? SeedDive.defaultBrainURL
         if let saved = d.string(forKey: "provider") {
             provider = saved == "Doubao (Ark)" ? Doubao.name : saved
             model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
@@ -714,7 +714,7 @@ final class AppState: ObservableObject {
     }
 
     var brainConfigText: String? {
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/seeddive/config.toml")
         return try? String(contentsOf: config, encoding: .utf8)
     }
 
@@ -772,10 +772,10 @@ final class AppState: ObservableObject {
 
     var menuBarAccessibilityLabel: String {
         // A reconnect can leave the mic open. Don't announce Listening during a stall.
-        if status != .connected && audioWarningShowing { return "Freefall" }
+        if status != .connected && audioWarningShowing { return "SeedDive" }
         let label = menuBarActivity.displayLabel
         let word = menuBarMicWarning ?? (label == .idle ? "" : label.localizedWord)
-        let name = word.isEmpty ? "Freefall" : "Freefall, \(word)"
+        let name = word.isEmpty ? "SeedDive" : "SeedDive, \(word)"
         return status == .connected ? "\(name). \(sendingText)" : name
     }
 
@@ -794,7 +794,7 @@ final class AppState: ObservableObject {
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
-    /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
+    /// Apps Private mode can share: running apps with a Dock icon, not SeedDive.
     static func shareableApps() -> [String] {
         let own = ProcessInfo.processInfo.processIdentifier
         let names = NSWorkspace.shared.runningApplications
@@ -866,7 +866,7 @@ final class AppState: ObservableObject {
     }
 
     /// Checks this app's own permissions for a request, records what it found
-    /// for `freefall-client doctor`, and returns the problem that stops the request.
+    /// for `seeddive-client doctor`, and returns the problem that stops the request.
     /// `--self-test` sessions use gray frames and ask for nothing, so nothing stops them.
     func checkReadiness(for input: InputReadiness.Input) -> InputReadiness.Problem? {
         let permissions = currentPermissions()
@@ -884,7 +884,7 @@ final class AppState: ObservableObject {
         return p
     }
 
-    /// Writes the status file `freefall-client doctor` reads (no keys, no text).
+    /// Writes the status file `seeddive-client doctor` reads (no keys, no text).
     func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
         let account = BrainLaunch.provider(named: provider).keyAccount
         let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
@@ -948,7 +948,7 @@ final class AppState: ObservableObject {
         if firstLook, !OnboardingFlow.firstLookAllowed(autoStartBrain: autoStartBrain, brainURL: url.absoluteString,
                                                        sessionOpen: false) {
             status = .off
-            failPending("The first look needs Freefall to start its own brain on this Mac (Settings > Brain).")
+            failPending("The first look needs SeedDive to start its own brain on this Mac (Settings > Brain).")
             return
         }
         status = .connecting
@@ -1283,7 +1283,7 @@ final class AppState: ObservableObject {
             guard let s, self?.session === s else { return }
             self?.clock(c)
         }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.log = { NSLog("SeedDive: %@", $0) }
     }
 
     private func onSessionError(_ e: ErrorEvent) {
@@ -1724,7 +1724,7 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences Freefall at once
+        session?.stopSpeaking()  // the talk shortcut silences SeedDive at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
@@ -1937,7 +1937,7 @@ extension Step {
 }
 
 final class HistoryStore: Sendable {
-    static let shared = HistoryStore(url: URL.applicationSupportDirectory.appending(path: "Freefall/history.json"))
+    static let shared = HistoryStore(url: URL.applicationSupportDirectory.appending(path: "SeedDive/history.json"))
     /// Off for `--self-test` and screenshots, before AppState is constructed.
     static var enabled: Bool {
         get { shared.isEnabled }
@@ -1953,7 +1953,7 @@ final class HistoryStore: Sendable {
     // Only exchange snapshots under the lock. Even with a slow disk there is
     // at most one in-flight write and one newer snapshot, never a queue of copies.
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let writer = DispatchQueue(label: "ai.freefall.history", qos: .utility)
+    private let writer = DispatchQueue(label: "com.starixs.SeedDive.history", qos: .utility)
     private let timer: DispatchSourceTimer
     private let window: DispatchTimeInterval
     private let url: URL
@@ -2031,7 +2031,7 @@ final class HistoryStore: Sendable {
         } catch {
             // Retry on the next flush unless a newer save or disable superseded it.
             state.withLock { if $0.enabled && $0.pending == nil { $0.pending = snapshot } }
-            NSLog("Freefall: could not save history") // Never log the path, task or encoding error.
+            NSLog("SeedDive: could not save history") // Never log the path, task or encoding error.
             return false
         }
     }

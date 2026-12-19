@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>SeedDive</title>
+  <defs>
+    <linearGradient id="tile" x1="20%" y1="0%" x2="75%" y2="100%"><stop stop-color="#f7fbff"/><stop offset=".47" stop-color="white"/><stop offset="1" stop-color="#d4e2fb"/></linearGradient>
+    <linearGradient id="top" x1="0%" y1="0%" x2="36%" y2="99%"><stop stop-color="#20cfdd"/><stop offset=".95" stop-color="#1740e7"/></linearGradient>
+    <linearGradient id="bottom" x1="20%" y1="0%" x2="64%" y2="90%"><stop stop-color="#3521c2"/><stop offset="1" stop-color="#425dfc"/></linearGradient>
+    <path id="arc" d="M18 62 C8 36 21 15 45 6 C65 -1 83 11 85 35 C86 39 83 40 79 38 C54 20 28 36 24 61 C23 66 20 67 18 62Z"/>
+  </defs>
+  <rect x="7" y="7" width="114" height="114" rx="29" fill="url(#tile)" stroke="#b7caf1"/>
+  <g transform="translate(14,14)"><use href="#arc" fill="url(#top)"/><use href="#arc" transform="rotate(180 50 50)" fill="url(#bottom)"/>
+    <circle cx="50" cy="50" r="13" fill="url(#top)"/></g>
+</svg>

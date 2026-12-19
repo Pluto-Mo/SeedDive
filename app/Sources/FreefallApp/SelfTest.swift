@@ -4,7 +4,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// `Freefall --self-test DIR`: proves this copy of the app works on this Mac,
+/// `SeedDive --self-test DIR`: proves this copy of the app works on this Mac,
 /// the way a first launch would, without touching the user's setup.
 ///
 /// It walks the onboarding to the model page, picks the Demo model the way
@@ -24,7 +24,7 @@ import SwiftUI
 /// window (rendered from the app's own views, not a screen capture). Exits 0
 /// when the dry run finished.
 enum SelfTest {
-    static let suite = "ai.freefall.app.selftest"
+    static let suite = "com.starixs.SeedDive.selftest"
     static var keep: [AnyObject] = []
     static var started = Date()
     static var result: [String: Any] = [:]
@@ -72,7 +72,7 @@ enum SelfTest {
             // Onboarding, share page: the disclosure. Ask for the dry run
             // before accepting it: the gate must hold (no brain, no session,
             // so no frame) and ask for the disclosure instead.
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .share)))
+            AppWindows.replaceStep(OnboardingView(state: state, flow: .walked(to: .share)), in: w)
             result["disclosure_accepted_at_start"] = state.disclosureAccepted
             state.runDemo()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -84,7 +84,7 @@ enum SelfTest {
                 // waiting dry run then connects. Onboarding, dry-run page.
                 started = Date()
                 state.acceptDisclosure()
-                w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .practice)))
+                AppWindows.replaceStep(OnboardingView(state: state, flow: .walked(to: .practice)), in: w)
                 poll(state, window: w, out: out, deadline: Date().addingTimeInterval(timeout))
             }
         }
@@ -129,10 +129,7 @@ enum SelfTest {
 
     /// The onboarding window, off screen: rendered for the PNGs, never in the user's way.
     static func window<V: View>(_ view: V) -> NSWindow {
-        let w = NSWindow(contentViewController: NSHostingController(rootView: view))
-        w.styleMask = [.titled, .fullSizeContentView]
-        w.titlebarAppearsTransparent = true
-        w.titleVisibility = .hidden
+        let w = AppWindows.window(view)
         w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
         w.orderFrontRegardless()
         keep.append(w)

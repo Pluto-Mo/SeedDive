@@ -177,9 +177,10 @@ struct ArkBar: View {
         if state.status == .connecting { return (tr("连接中", "Connecting"), P.accent) }
         if !state.arkFrameReady { return (tr("等待画面", "Waiting"), P.hold) }
         if state.menuBarMicWarning != nil { return (tr("无录音", "No audio"), P.danger) }
-        if state.live && !state.liveReady { return (tr("语音连接中", "Starting voice"), P.accent) }
+        if state.live && !state.liveReady { return (tr("语音连接中", "Voice setup"), P.accent) }
         let label = state.menuBarActivity.displayLabel
-        if label == .waiting || label == .working || label == .thinking { return (label.localizedWord, label.dot) }
+        if label == .waiting { return (tr("等待确认", "Approval"), label.dot) }
+        if label == .working || label == .thinking { return (label.localizedWord, label.dot) }
         if (state.live || state.listening) && state.micBars == nil { return (tr("等待收音", "Waiting"), P.hold) }
         if state.listening { return (tr("录音中", "Recording"), P.success) }
         if state.live { return (tr("正在听", "Listening"), P.success) }
@@ -196,11 +197,15 @@ struct ArkBar: View {
         if state.needsTarget { return tr("先选择要共享的应用。", "Choose an app before sending a request.") }
         if case .unreachable(let why) = state.status { return why }
         if let note = state.arkPermissionNote ?? state.arkCaptureIssue { return note }
-        if state.status == .connecting { return tr("正在连接本机服务，麦克风已关。", "Connecting. The microphone is off.") }
+        if state.status == .connecting {
+            return state.listening || state.live ? tr("正在重连，麦克风已开启。", "Reconnecting. The mic is on.")
+                : tr("正在连接本机服务，麦克风已关。", "Connecting. The microphone is off.")
+        }
         if state.status == .off { return tr("点重连恢复服务。", "Reconnect to resume.") }
         if !state.arkFrameReady { return tr("请保持共享窗口可见，画面就绪后再开始。", "Keep the shared window visible until a frame arrives.") }
         if let warning = state.menuBarMicWarning { return tr("没有收到声音，请检查输入设备。", warning) }
         if !state.live, let error = state.liveDetail { return error }
+        if state.live && !state.liveReady { return tr("正在连接，请等到「正在听」再说话。", "Wait for Listening before speaking.") }
         if !state.barDetail.isEmpty { return state.barDetail }
         if state.live { return tr("说完后稍停。直接开口可打断当前回复。", "Pause after speaking. Speak again to interrupt.") }
         return state.effectiveMode.note
@@ -210,13 +215,13 @@ struct ArkBar: View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 SeedMark(size: 24)
-                Text(tr("豆包 Seed", "Doubao Seed")).font(T.headline).foregroundStyle(P.ink)
+                Text(tr("豆包 Seed", "Doubao Seed")).font(T.headline).foregroundStyle(P.ink).fixedSize()
                 Button { state.showSettings(.privacy) } label: {
                     let app = state.sharedApp ?? tr("选择应用", "Choose app")
                     HStack(spacing: 5) {
                         Image(systemName: state.captureMode == .app ? "macwindow" : "display")
                         Text(state.captureMode == .app ? app : tr("整个屏幕", "Entire screen"))
-                            .lineLimit(1).truncationMode(.middle)
+                            .lineLimit(1).minimumScaleFactor(0.9).truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                     }.font(T.callout)
                         .padding(.horizontal, 8).frame(height: 26)
@@ -225,8 +230,8 @@ struct ArkBar: View {
                 }.buttonStyle(.plain)
                     .help(state.sendingText)
                 Spacer(minLength: 3)
-                StatusTag(text: connection.0, color: connection.1)
-                StopControl(action: state.stop)
+                StatusTag(text: connection.0, color: connection.1).fixedSize().layoutPriority(2)
+                StopControl(action: state.stop).fixedSize().layoutPriority(2)
                 Button(action: settings) { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(SeedIconButton(size: 28))
                     .accessibilityLabel(tr("设置", "Settings"))

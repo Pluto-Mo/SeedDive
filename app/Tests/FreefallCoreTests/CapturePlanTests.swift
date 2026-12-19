@@ -28,7 +28,7 @@ import Testing
         #expect(!CaptureMode.app.guardsFrames(targetApp: nil))
     }
 
-    /// freefall-client connect: --capture wins; --target-app alone keeps Private mode so
+    /// seeddive-client connect: --capture wins; --target-app alone keeps Private mode so
     /// older scripts never stream the whole screen; nothing named = screen.
     @Test func clientCaptureFlagResolution() {
         #expect(CaptureMode.resolve(nil, targetApp: nil) == .screen)

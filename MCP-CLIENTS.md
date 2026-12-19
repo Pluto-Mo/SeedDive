@@ -1,27 +1,39 @@
 # Connect a local agent to SeedDive
 
-SeedDive retains the `freefall_*` tool names for existing integrations. Use `.venv/bin/seeddive mcp` in a fresh checkout. The 0.6.0 source also includes `freefall_status` (no screenshot), `freefall_wait_task` (wait by ID), and the accessibility table for a single shared app. Discover the list on your running server. Client counts and sample outputs below refer to the original verification runs.
+The **0.7.0** server exposes 11 tools. The executable is `seeddive`. Existing tool identifiers, transport flags and `FREEFALL_*` environment variables remain compatible. The server name in a client configuration is a local label. The examples below keep the label `freefall` for clients with saved permissions or tool references.
 
-Check the [MCP tool list](README.md#use-it-from-other-agents-mcp) for the version of Freefall running the server. Freefall v0.3.0 lists nine tools. Each client controls which ones its model can call directly. Commands go through Freefall's safety gate. Drive requires consent in the app. A dry run can still capture the screen, so only connect clients you trust. Use the checks below to verify discovery without calling a tool.
+| Tool | Use |
+|---|---|
+| `freefall_status` | Check the session, mode and selected service without asking for a frame. |
+| `freefall_observe` | Request a frame and the available element references. Requires access to the screen. |
+| `freefall_run_task` | Submit one request and retain its task ID. |
+| `freefall_task_status` | Read the state and outcome of that task. |
+| `freefall_wait_task` | Wait for one task with a bounded timeout. Query status before retrying. |
+| `freefall_tasks` | List tasks. The result can contain private titles. |
+| `freefall_act` | Submit command lines to the current client and its permission gates. |
+| `freefall_point` | Locate a target for an instruction. |
+| `freefall_decide` | Submit structured decision questions. |
+| `freefall_stop` | Request a stop. Already executed actions cannot be undone. |
+| `freefall_set_mode` | Choose a supported mode. Real foreground input still requires app consent. |
 
-**Mac sessions.** If it's safe to share your task list with the agent, look for a distinctive task in both the app and `freefall_tasks`. An empty list is inconclusive. A match helps identify the session. The modes available to that session depend on how the app connected. A session opened in Background offers Dry-run and Background, so Drive can report `mode unavailable on this client` even with **Allow Drive mode** on.
+Start with `freefall_status`. Before observing or acting, verify the app, mode and recipient. A stopped desktop service and a second standalone MCP session do not share task history. An empty task list alone cannot identify a session. Never resubmit an action simply because a wait timed out.
 
-These examples were tested on Apple silicon with the client and Freefall on the same Mac. In a cloud agent, `127.0.0.1` points to its cloud computer. Keep the server on loopback.
+## Local transports
 
-Choose **one** setup per client and merge it into your existing settings. From a source checkout, run `make venv` and `source .venv/bin/activate` to put `freefall` on your path.
+Use `make venv` and `source .venv/bin/activate` from a checkout. Prefer stdio. Replace `/absolute/path/to/seeddive` with the output of `command -v seeddive`. For the Linux AppImage, supply `mcp` as a separate argument. Windows source installs use the executable in `.venv\Scripts`.
 
-* **Stdio** is the first example for each client. The client starts Freefall. Replace `/absolute/path/to/freefall` with the output of `command -v freefall`.
-* **Streamable HTTP** is the second example. Start Freefall in the shell you will use to launch the client. Keep the token out of project files and logs.
-
+For streamable HTTP on the same machine, start the server in a shell that holds the token. Keep the address on loopback and the token out of project files and logs. A cloud process has its own loopback interface.
 ```bash
 export FREEFALL_MCP_TOKEN="$(openssl rand -hex 32)"
-freefall mcp --http 127.0.0.1:8766 &
+seeddive mcp --http 127.0.0.1:8766 &
 freefall_mcp_pid=$!
 ```
 
 If authentication fails, check that the client and server have the same token. After testing, run `kill "$freefall_mcp_pid"` and `unset FREEFALL_MCP_TOKEN freefall_mcp_pid` in that shell.
 
-**Linux v0.3.0.** The [installer](https://github.com/walidboulanouar/freefall/blob/v0.3.0/docs/install.sh#L144-L157) also names the AppImage `freefall`. [That launcher](https://github.com/walidboulanouar/freefall/blob/v0.3.0/clients/linux/packaging/AppRun#L55-L69) cannot start MCP. After `make venv`, check `"$PWD/.venv/bin/freefall" mcp --help` from the source checkout. If `command -v freefall` finds the AppImage, use the absolute path to `.venv/bin/freefall` for either transport. For stdio, keep `mcp` as a separate argument.
+## Client reference
+
+The examples below build on upstream client tests against Freefall v0.3.0 with nine tools. Those historic checks describe the named client versions. The commands now point to SeedDive. Recheck the negotiated list on your installation. Prior test outcomes do not establish compatibility with a newer client.
 
 ## ZCode Preview 4.2.0
 
@@ -36,7 +48,7 @@ In Plan mode, even `freefall_tasks` can require [approval](https://github.com/za
     "servers": {
       "freefall": {
         "type": "stdio",
-        "command": "/absolute/path/to/freefall",
+        "command": "/absolute/path/to/seeddive",
         "args": ["mcp"],
         "enabled": true,
         "timeoutMs": 15000
@@ -74,7 +86,7 @@ Pi uses [`codemode` by default](https://github.com/earendil-works/pi/blob/23b38e
 ```json
 {
   "mcpServers": {
-    "freefall": { "command": "/absolute/path/to/freefall", "args": ["mcp"] }
+    "freefall": { "command": "/absolute/path/to/seeddive", "args": ["mcp"] }
   }
 }
 ```
@@ -98,7 +110,7 @@ Edit [`~/.openclaw/openclaw.json`](https://docs.openclaw.ai/tools/mcp) and run `
 {
   "mcp": {
     "servers": {
-      "freefall": { "command": "/absolute/path/to/freefall", "args": ["mcp"] }
+      "freefall": { "command": "/absolute/path/to/seeddive", "args": ["mcp"] }
     }
   }
 }
@@ -126,14 +138,14 @@ Run `opencode --version` and edit [`~/.config/opencode/opencode.json`](https://o
 
 Run `opencode mcp list` and look for Freefall to show `connected`. On 2.6.0 the first check could show an empty list while the server was starting. Check again on the same running server. On 1.19.6 a wrong token returned HTTP 401 even though the command exited successfully.
 
-**Windows preview, source install.** In PowerShell with the Python environment active, run `(Get-Command freefall.exe).Source`. Use that path as the first item in `command`, doubling each backslash in JSON. The MSI launcher [`freefall-brain.cmd`](clients/windows/packaging/freefall-brain.cmd) starts `serve`, so it cannot replace the CLI here. The [Windows client](clients/windows/README.md) defaults to dry-run, which plans without clicking or typing. Background mode needs a named private app. The headless client cannot grant Drive consent.
+**Windows preview, source install.** In PowerShell with the Python environment active, run `(Get-Command seeddive.exe).Source`. Use that path as the first item in `command`, doubling each backslash in JSON. The MSI launcher [`freefall-brain.cmd`](clients/windows/packaging/freefall-brain.cmd) starts `serve`, so it cannot replace the CLI here. The [Windows client](clients/windows/README.md) defaults to dry-run, which plans without clicking or typing. Background mode needs a named private app. The headless client cannot grant Drive consent.
 
 ```json
 {
   "mcp": {
     "freefall": {
       "type": "local",
-      "command": ["/absolute/path/to/freefall", "mcp"],
+      "command": ["/absolute/path/to/seeddive", "mcp"],
       "enabled": true,
       "timeout": 15000
     }
@@ -169,7 +181,7 @@ For an existing [editor-managed configuration](https://code.visualstudio.com/doc
   "servers": {
     "freefall": {
       "type": "stdio",
-      "command": "/absolute/path/to/freefall",
+      "command": "/absolute/path/to/seeddive",
       "args": ["mcp"]
     }
   }
@@ -199,7 +211,7 @@ Edit [`~/.qwen/settings.json`](https://qwenlm.github.io/qwen-code-docs/en/users/
 ```json
 {
   "mcpServers": {
-    "freefall": { "command": "/absolute/path/to/freefall", "args": ["mcp"] }
+    "freefall": { "command": "/absolute/path/to/seeddive", "args": ["mcp"] }
   }
 }
 ```
@@ -224,7 +236,7 @@ Edit [`~/.kimi-code/mcp.json`](https://moonshotai.github.io/kimi-code/en/customi
 ```json
 {
   "mcpServers": {
-    "freefall": { "command": "/absolute/path/to/freefall", "args": ["mcp"] }
+    "freefall": { "command": "/absolute/path/to/seeddive", "args": ["mcp"] }
   }
 }
 ```
@@ -249,7 +261,7 @@ Edit [`~/.copilot/mcp-config.json`](https://docs.github.com/en/copilot/how-tos/c
 ```json
 {
   "mcpServers": {
-    "freefall": { "command": "/absolute/path/to/freefall", "args": ["mcp"], "tools": ["*"] }
+    "freefall": { "command": "/absolute/path/to/seeddive", "args": ["mcp"], "tools": ["*"] }
   }
 }
 ```

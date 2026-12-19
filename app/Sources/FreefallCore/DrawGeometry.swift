@@ -464,14 +464,14 @@ public enum OverlayGeometry {
 
 // MARK: - Capture: which of our own windows the model sees
 
-/// What the full-display capture filter does with Freefall's own windows.
+/// What the full-display capture filter does with SeedDive's own windows.
 public enum OwnWindowFilter: Equatable, Sendable {
-    /// Leave out Freefall's app, except these windows (the drawing layer).
+    /// Leave out SeedDive's app, except these windows (the drawing layer).
     case excludeApp(except: [UInt32])
-    /// Show Freefall's windows, except these.
+    /// Show SeedDive's windows, except these.
     case excludeWindows([UInt32])
 
-    /// `includeOwn`: the user lets the model see Freefall (popover, companion).
+    /// `includeOwn`: the user lets the model see SeedDive (popover, companion).
     /// `drawVisible`: the model sees its own drawings (default on).
     public static func choose(includeOwn: Bool, drawVisible: Bool, drawWindows: [UInt32]) -> OwnWindowFilter {
         switch (includeOwn, drawVisible) {

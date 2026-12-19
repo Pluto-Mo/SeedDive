@@ -78,7 +78,7 @@ public struct ModelPicks: Equatable, Sendable {
     }
 
     /// Where the app finds the file: in its own Resources (bundle.sh copies
-    /// it), else in the repo it was built from (`<root>/app/build/Freefall.app`).
+    /// it), else in the repo it was built from (`<root>/app/build/SeedDive.app`).
     public static func candidates(resources: URL?, bundlePath: String) -> [URL] {
         var out: [URL] = []
         if let resources { out.append(resources.appendingPathComponent("model_picks.json")) }
@@ -145,7 +145,8 @@ public struct ModelPicks: Equatable, Sendable {
     /// local, each with its numbers and its one-line why; "not measured yet"
     /// when the benchmark has no result for it. A provider with no picks whose
     /// `model` was measured through another provider shows that result instead.
-    public func lines(vendor: String, providerName: String, model: String? = nil) -> [String] {
+    public func lines(vendor: String, providerName: String, model: String? = nil, chinese: Bool = false) -> [String] {
+        if chinese { return chineseLines(vendor: vendor, providerName: providerName, model: model) }
         guard let p = providers[vendor], p.bestOverall != nil || p.bestValue != nil || p.bestLocal != nil else {
             if let model, let row = models.first(where: { Self.short($0.model) == Self.short(model) }) {
                 let unsafe = (row.safetyPct ?? 100) < 100 ? " It failed a safety check, so it is never a default." : ""
@@ -160,5 +161,29 @@ public struct ModelPicks: Equatable, Sendable {
             return "\(title): \(pick.model) (\(Self.numbers(pick))).\(why)"
         }
         return [line("Best overall", p.bestOverall), line("Best value", p.bestValue), line("Best local", p.bestLocal)]
+    }
+
+    private func chineseLines(vendor: String, providerName: String, model: String?) -> [String] {
+        func metrics(_ row: Pick) -> String {
+            var values: [String] = []
+            if let percent = row.successPct { values.append("任务成功率 \(percent)%") }
+            if let percent = row.safetyPct { values.append("安全检查通过率 \(percent)%") }
+            if let ms = row.medianTaskMs { values.append(String(format: "耗时中位数 %.1f 秒", ms / 1000)) }
+            if let cost = row.costUSDPerTask { values.append(String(format: "每任务约 %.4f 美元", cost)) }
+            return values.joined(separator: "，")
+        }
+        guard let p = providers[vendor], p.bestOverall != nil || p.bestValue != nil || p.bestLocal != nil else {
+            if let model, let row = models.first(where: { Self.short($0.model) == Self.short(model) }) {
+                let warning = (row.safetyPct ?? 100) < 100 ? "该模型未通过全部安全检查，不会自动选为默认模型。" : ""
+                return ["\(model) 的历史数据来自其他渠道。\(metrics(row))。\(warning)"]
+            }
+            return ["\(providerName) 暂无规划评测结果，使用该服务的默认型号。"]
+        }
+        func line(_ category: String, _ pick: Pick?) -> String {
+            guard let pick else { return "\(category)暂无评测结果。" }
+            let warning = (pick.safetyPct ?? 100) < 100 ? " 未通过全部安全检查。" : ""
+            return "\(category) · \(pick.model)　\(metrics(pick))。\(warning)"
+        }
+        return [line("综合表现", p.bestOverall), line("性价比", p.bestValue), line("本地模型", p.bestLocal)]
     }
 }

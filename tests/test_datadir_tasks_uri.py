@@ -1,4 +1,4 @@
-"""`freefall doctor` must not call a healthy tasks database broken.
+"""`seeddive doctor` must not call a healthy tasks database broken.
 
 datadir._tasks_problem opened it through a SQLite URI built by f-string:
 
