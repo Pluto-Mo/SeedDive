@@ -55,3 +55,76 @@ private func step(_ id: String, _ line: String) -> Step {
     let tasks = try JSONDecoder().decode([TaskRecord].self, from: Data(json.utf8))
     #expect(tasks.count == 1 && tasks[0].id == "2" && tasks[0].run == nil && tasks[0].steps.count == 1)
 }
+
+@Test func taskHistoryRetainsOnlyNewestFinishedRunsWithoutDroppingPendingRuns() {
+    let start = Date(timeIntervalSince1970: 1000)
+    var tasks = (1...200).map { number in
+        TaskRecord(id: String(number), title: "Finished", state: "done", started: start, ended: start, mode: "guide")
+    }
+    tasks += [
+        TaskRecord(id: "active", run: "test/active", title: "Active", state: "active", started: start, mode: "guide"),
+        TaskRecord(id: "queued", run: "test/queued", title: "Queued", state: "queued", started: start, mode: "guide"),
+    ]
+    TaskBook.update(TaskUpdated(taskID: "new", state: "done", title: "New"), session: "test", mode: "guide", in: &tasks, now: start)
+    #expect(tasks.count == 202)
+    #expect(tasks.first?.title == "New")
+    #expect(!tasks.contains { $0.id == "200" })
+    #expect(tasks.suffix(2).map(\.id) == ["active", "queued"])
+
+    TaskBook.update(TaskUpdated(taskID: "active", state: "done", title: "Active"), session: "test", mode: "guide", in: &tasks, now: start)
+    #expect(tasks.count == 201)
+    #expect(tasks.last?.id == "queued")
+}
+
+@Test func anUnfinishedRecordOfAnEarlierSessionCountsTowardTheHistoryLimit() {
+    let start = Date(timeIntervalSince1970: 1000)
+    // The app quit mid-task last time: that record stays "active" for good.
+    let stale = TaskRecord(id: "stale", run: "old/1", title: "Interrupted", state: "active", started: start, mode: "guide")
+    var tasks = [stale] + (1...199).map { number in
+        TaskRecord(id: String(number), title: "Finished", state: "done", started: start, ended: start, mode: "guide")
+    }
+    TaskBook.update(TaskUpdated(taskID: "a", state: "done", title: "A"), session: "new", mode: "guide", in: &tasks, now: start)
+    #expect(tasks.count == 200 && tasks.contains { $0.id == "stale" })
+    TaskBook.update(TaskUpdated(taskID: "b", state: "active", title: "B"), session: "new", mode: "guide", in: &tasks, now: start)
+    #expect(tasks.count == 201)  // this session's active run is outside the limit
+    TaskBook.update(TaskUpdated(taskID: "c", state: "done", title: "C"), session: "new", mode: "guide", in: &tasks, now: start)
+    #expect(tasks.count == 201 && tasks.contains { $0.title == "B" })
+    #expect(!tasks.contains { $0.id == "199" })
+    for n in 0..<200 {
+        TaskBook.update(TaskUpdated(taskID: "d\(n)", state: "done", title: "D"), session: "new", mode: "guide", in: &tasks, now: start)
+    }
+    #expect(!tasks.contains { $0.id == "stale" })
+    #expect(tasks.contains { $0.title == "B" && $0.state == "active" })
+}
+
+@Test func loadingHistoryMarksUnfinishedPreviousRunsInterrupted() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let start = Date(timeIntervalSince1970: 1000)
+    let done = TaskRecord(id: "done", title: "Finished", state: "done", started: start, ended: start.addingTimeInterval(5), mode: "guide")
+    let old = TaskRecord(id: "active", title: "Interrupted", state: "active", started: start, mode: "guide",
+                         notes: ["Partial result"], steps: [step("1", "say Hello")])
+    let queued = TaskRecord(id: "queued", title: "Queued", state: "queued", started: start, mode: "guide")
+    try JSONEncoder().encode([old, queued, done]).write(to: url)
+
+    let tasks = HistoryStore(url: url).loadForLaunch()
+    #expect(tasks.map(\.state) == ["interrupted", "interrupted", "done"])
+    #expect(tasks[0].ended == nil && tasks[0].duration == nil && tasks[0].notes == old.notes && tasks[0].steps == old.steps)
+    #expect(tasks[1].ended == nil && tasks[2] == done && tasks[2].duration == 5)
+}
+
+    @Test func onlyRetiresUnfinishedRecordsFromTheOldSession() {
+        let now = Date(timeIntervalSince1970: 500)
+        var items: [TaskRecord] = []
+        for (i, pair) in [("s1", "active"), ("s1", "queued"), ("s1", "done"), ("s10", "active")].enumerated() {
+            items.append(TaskRecord(id: String(i), run: TaskBook.run(session: pair.0, task: String(i)),
+                                    title: "Test", state: pair.1, started: now, mode: "dry-run"))
+        }
+        #expect(!TaskBook.retire(session: nil, in: &items, now: now))
+        #expect(TaskBook.retire(session: "s1", in: &items, now: now))
+        #expect(items.map(\.state) == ["stopped", "stopped", "done", "active"])
+        #expect(items[0].ended == now)
+        #expect(items[1].ended == now)
+        #expect(items[3].ended == nil)
+        #expect(!TaskBook.retire(session: "s1", in: &items, now: now))
+    }

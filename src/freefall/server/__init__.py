@@ -7,11 +7,15 @@ user profile's ACLs, and every request must carry that token.
 """
 
 import asyncio
+import functools
+import hashlib
 import hmac
+import itertools
 import json
 import logging
 import os
 import secrets
+import stat
 import struct
 import sys
 import tempfile
@@ -20,7 +24,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
-from .dispatch import DryRunOnly
+from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
 
@@ -38,21 +42,119 @@ def socket_path(port):
         info = directory.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise PermissionError("~/.freefall must be private (0700)")
-    return directory / f"control-{port}.sock"
+    path = directory / f"control-{port}.sock"
+    # sockaddr_un.sun_path is measured in bytes. A deep or multibyte home
+    # can exceed Darwin's 103 usable bytes even for a free loopback port.
+    if len(os.fsencode(path)) <= 103:
+        return path
+    return _short_socket(directory, port)
+
+
+def _short_socket(home_dir: Path, port: int) -> Path:
+    """Both local endpoints derive the same private, short pathname."""
+    prefix = hashlib.sha256(os.fsencode(home_dir.resolve())).hexdigest()[:20]
+    root = Path("/tmp")
+    parent = root.stat()
+    if parent.st_uid != 0 or not parent.st_mode & stat.S_ISVTX:
+        raise PermissionError("The system temporary folder must be root-owned and sticky")
+    private = root / f"seeddive-{os.getuid()}-{prefix}"
+    private.mkdir(mode=0o700, exist_ok=True)
+    info = private.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError("The short control socket folder must be private (0700)")
+    return private / f"control-{int(port)}.sock"
+
+
+# The app that starts this brain puts a fresh random token here (public
+# #958). Read once and removed from the environment, so programs the brain
+# starts never inherit it; never logged, never written anywhere.
+OWNER_TOKEN_ENV = "FREEFALL_OWNER_TOKEN"
+
+# The token itself never crosses the socket. The app sends a fresh nonce and
+# HMAC(token, APP_ROLE + nonce); the brain answers HMAC(token, BRAIN_ROLE +
+# nonce) in session.created. Each side proves it holds the token, and the
+# two labels keep one side's proof from being replayed as the other's.
+OWNER_APP_ROLE = b"freefall owner app\n"
+OWNER_BRAIN_ROLE = b"freefall owner brain\n"
+
+
+def take_owner_token() -> str | None:
+    token = os.environ.pop(OWNER_TOKEN_ENV, None)
+    return token if token and len(token) >= 32 else None
+
+
+def owner_proof(token: str, role: bytes, nonce: str) -> str:
+    return hmac.new(token.encode(), role + nonce.encode(), hashlib.sha256).hexdigest()
+
+
+def _valid_nonce(nonce) -> bool:
+    return isinstance(nonce, str) and 32 <= len(nonce) <= 128 and nonce.isascii() and nonce.isalnum()
+
+
+# Task ids stay numeric and fit a JSON safe integer, but each brain process
+# starts in its own block: a random 35-bit prefix times the block size. A
+# reconnect keeps counting from the same Hub, while an id from before a brain
+# restart never names a newer task (public #1159). Hubs in one process get
+# successive blocks so their ids cannot collide either.
+_TASK_ID_BLOCK = 100_000
+_TASK_ID_PREFIX_BITS = 35  # max id ~3.4e15, below 2**53
+_PROCESS_TASK_BASE = secrets.randbelow(1 << _TASK_ID_PREFIX_BITS) * _TASK_ID_BLOCK
+_HUB_TASK_BLOCKS = itertools.count()
+
+
+def _task_id_start() -> int:
+    # +1: never 0, even when the random prefix is 0 (code reads a task id 0 as no task).
+    return _PROCESS_TASK_BASE + next(_HUB_TASK_BLOCKS) * _TASK_ID_BLOCK + 1
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, owner_token=None):
         self.cfg = cfg
         self.sessions = set()
+        # A session that proves this token in session.create is the app that
+        # started the brain: it may set the user's settings (Drive,
+        # confirmations, the Live provider). A brain started with a token
+        # serves that app only; a brain started by hand (no token) serves any
+        # local client, and those can only make settings stricter.
+        self._owner_token = owner_token
+        # Task ids for every session of this brain: a reconnect starts a new
+        # session but never reuses an id, so an MCP client polling an id from
+        # before it gets "unknown task", not a newer task (public #1039). The
+        # starting block is per process, so a task id from before a brain
+        # restart cannot name a task of the new process either (public #1159).
+        self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
+        self._nonces = set()  # owner nonces already used: a proof is good once
+        self._control_tasks: set[asyncio.Task] = set()  # control requests in flight
+
+    @property
+    def owner_only(self) -> bool:
+        return self._owner_token is not None
+
+    def owner_proof(self, data) -> str | None:
+        """The brain's answer when `data` proves the owner token, else None.
+        Pops the owner fields so nothing after this sees them."""
+        nonce = data.pop("owner_nonce", None)
+        presented = data.pop("owner_proof", None)
+        data.pop("owner_token", None)  # the old form: the raw token is no longer accepted
+        token = self._owner_token
+        if token is None or not _valid_nonce(nonce) or not isinstance(presented, str) or nonce in self._nonces:
+            return None
+        if not hmac.compare_digest(presented.encode(), owner_proof(token, OWNER_APP_ROLE, nonce).encode()):
+            return None
+        self._nonces.add(nonce)
+        return owner_proof(token, OWNER_BRAIN_ROLE, nonce)
+
+    def is_owner(self, data) -> bool:
+        return self.owner_proof(data) is not None
 
     async def websocket(self, ws):
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws)
+        s = Session(self.cfg, ws, task_ids=self.task_ids)
         try:
-            raw = await asyncio.wait_for(ws.recv(), 10)
+            async with asyncio.timeout(10):
+                raw = await ws.recv()
             if not isinstance(raw, str):
                 raise ValueError
             first = json.loads(raw)
@@ -60,6 +162,14 @@ class Hub:
                 raise ValueError
             if first["type"] != "session.create":
                 raise ValueError
+            proof = self.owner_proof(first["data"])  # pops the owner fields before anything sees the data
+            if proof is None and self.owner_only:
+                # The app's brain: another local process or user gets no
+                # session, so no planning on the user's keys and no notes.
+                await ws.close(1008, "this brain serves only the app that started it")
+                return
+            s.owner = proof is not None
+            s.owner_proof = proof
             await s.create(first["data"])
             self.sessions.add(s)
             async for msg in ws:
@@ -67,6 +177,8 @@ class Hub:
                     await s.receive(msg)
                 except DryRunOnly as exc:
                     await s.emit("error", code="dry_run_only", message=str(exc))
+                except MissingKey as exc:
+                    await s.emit("error", code="missing_key", message=str(exc))
                 except (
                     ValueError,
                     TypeError,
@@ -92,27 +204,50 @@ class Hub:
             await s.close()
 
     async def control(self, reader, writer, *, token=None):
+        # Tracked so a brain shutdown can cancel it (cancel_control).
+        task = asyncio.current_task()
+        self._control_tasks.add(task)
         try:
-            req = json.loads(await asyncio.wait_for(reader.readline(), 5))
-            if token is not None:  # Windows loopback port: anyone local can connect
-                presented = req.pop("token", None) if isinstance(req, dict) else None
-                if not isinstance(presented, str) or not hmac.compare_digest(presented, token):
-                    raise ValueError("unauthorized")
-            if not self.sessions:
-                result = {"offline": True}
-            elif len(self.sessions) > 1:
-                raise ValueError("connect only one app for MCP control")
-            else:
-                result = {"value": await next(iter(self.sessions)).call(**req)}
-        except ValueError as exc:
-            result = {"error": str(exc)}
-        except Exception:
-            result = {"error": "control request failed"}
-        try:
+            try:
+                async with asyncio.timeout(5):
+                    line = await reader.readline()
+                req = json.loads(line)
+                if token is not None:  # Windows loopback port: anyone local can connect
+                    presented = req.pop("token", None) if isinstance(req, dict) else None
+                    if not isinstance(presented, str) or not hmac.compare_digest(presented, token):
+                        raise ValueError("unauthorized")
+                if not self.sessions:
+                    result = {"offline": True}
+                elif len(self.sessions) > 1:
+                    raise ValueError("connect only one app for MCP control")
+                else:
+                    with Session.called_by(reader):
+                        session = next(iter(self.sessions))
+                        result = {"value": await session.call(**req)}
+                        if req.get("op") == "task_status" and isinstance(getattr(session, "id", None), str):
+                            result["session"] = session.id
+            except ValueError as exc:
+                result = {"error": str(exc)}
+            except Exception:
+                result = {"error": "control request failed"}
             writer.write(json.dumps(result).encode() + b"\n")
             await writer.drain()
         finally:
+            # Also on cancellation, which propagates: nothing is answered then.
+            self._control_tasks.discard(task)
             writer.close()
+
+    async def cancel_control(self) -> None:
+        """Brain shutdown: cancel the control requests still running and wait
+        for them to end. Without this, closing the control server waits for
+        each one (Python 3.12 waits for open connections), so a request that
+        waits on the app (observe before the first frame) held the shutdown
+        for seconds before the app sessions closed (public #974)."""
+        tasks = [t for t in self._control_tasks if t is not asyncio.current_task() and not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class _WindowsControl:
@@ -134,9 +269,7 @@ class _WindowsControl:
 
 async def _start_windows_control(hub, path):
     token = secrets.token_hex(32)
-    server = await asyncio.start_server(
-        lambda r, w: hub.control(r, w, token=token), "127.0.0.1", 0, limit=256 << 10
-    )
+    server = await asyncio.start_server(lambda r, w: hub.control(r, w, token=token), "127.0.0.1", 0, limit=256 << 10)
     path = Path(path)
     tmp = None
     try:
@@ -177,13 +310,51 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+def _socket_stat(path: Path) -> os.stat_result | None:
+    """The unix socket now at `path`, or None when there is none."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info if stat.S_ISSOCK(info.st_mode) else None
+
+
+def _remove_if_ours(path: Path, ours: os.stat_result) -> None:
+    """Remove the unix control socket this brain made. Closing the server does
+    not remove the file before Python 3.13, so every stopped brain left
+    control-<port>.sock behind (public #1931; also #808). A file that is no
+    longer the one we made (same device and inode) is left alone."""
+    try:
+        now = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISSOCK(now.st_mode) and (now.st_dev, now.st_ino) == (ours.st_dev, ours.st_ino):
+        path.unlink(missing_ok=True)
+
+
 async def serve(host, port, cfg):
-    hub = Hub(cfg)
+    hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
-        if sys.platform == "win32":
-            control = await _start_windows_control(hub, path)
-        else:
-            control = await asyncio.start_unix_server(hub.control, path)
-        async with control:
-            await asyncio.Future()
+        ours = None
+        try:
+            if sys.platform == "win32":
+                control = await _start_windows_control(hub, path)
+            else:
+                try:
+                    control = await asyncio.start_unix_server(hub.control, path)
+                except asyncio.CancelledError:
+                    # A stop that lands after the bind, before the server is
+                    # returned: the file is ours and exists by then.
+                    ours = _socket_stat(path)
+                    raise
+                ours = _socket_stat(path)
+            async with control:
+                try:
+                    await asyncio.Future()
+                finally:
+                    # Before the control server closes: it would wait for them.
+                    await hub.cancel_control()
+        finally:
+            if ours is not None:
+                _remove_if_ours(path, ours)

@@ -1,4 +1,5 @@
 """Offline Qwen wire tests. All sessions use generated audio, images and a fake WebSocket."""
+
 import asyncio
 import base64
 import json
@@ -11,7 +12,7 @@ from PIL import Image
 from websockets.exceptions import ConnectionClosedOK
 
 from freefall.config import Config
-from freefall.live import TOOLS, make_backend, qwen
+from freefall.live import TOOLS, make_backend, qianwen as qwen
 from freefall.live.agent import LiveAgent
 from freefall.providers.base import ProviderError
 from freefall.server.session import Session
@@ -86,7 +87,11 @@ def test_trusted_hosts_only(socket, monkeypatch):
         assert backend.name == SPEC
         assert backend.url() == "wss://ws-a1.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=" + MODEL
     assert make_backend("qwen:", config()).url() == "wss://maas.qianwenaiapi.com/api-ws/v1/realtime?model=" + MODEL
-    for cfg in (Config(), Config(bailian_workspace="a.invalid"), Config(bailian_platform="other")):
+    for cfg in (
+        Config(provider="bailian:qwen3-vl-plus"),
+        Config(bailian_workspace="a.invalid"),
+        Config(bailian_platform="other"),
+    ):
         with pytest.raises(ValueError):
             make_backend(SPEC, cfg)
     monkeypatch.delenv("DASHSCOPE_API_KEY")
@@ -133,7 +138,11 @@ def test_handshake_and_streaming_order(socket):
         assert not await b.send_frame(f)
         await b.send_audio(b"\x00\x00" * 960, 24000)
         assert await b.send_frame(f)
-        assert [m["type"] for m in socket.sent] == ["session.update", "input_audio_buffer.append", "input_image_buffer.append"]
+        assert [m["type"] for m in socket.sent] == [
+            "session.update",
+            "input_audio_buffer.append",
+            "input_image_buffer.append",
+        ]
         assert len(base64.b64decode(socket.sent[1]["audio"])) == 640 * 2
         assert base64.b64decode(socket.sent[2]["image"]) == f.jpeg
         await b.close()
@@ -190,7 +199,7 @@ def test_audio_cumulative_asr_output_transcript_tools_and_disconnect(socket):
         s.emit = AsyncMock()
         s.emit_media = AsyncMock()
         f = s.ring.push(frame())
-        await s.live_start()
+        await s.live_start(speak=True)
         agent = s.live
         try:
             await asyncio.sleep(0)
@@ -207,13 +216,21 @@ def test_audio_cumulative_asr_output_transcript_tools_and_disconnect(socket):
             socket.push("response.audio_transcript.done", transcript="好的。")
             sound = b"\x01\x00" * 320
             socket.push("response.audio.delta", delta=base64.b64encode(sound).decode())
-            socket.push("response.done", response={"status": "completed", "usage": {
-                "input_tokens_details": {"audio_tokens": 7, "text_tokens": 2, "image_tokens": 1},
-                "output_tokens_details": {"audio_tokens": 5, "text_tokens": 3},
-            }})
+            socket.push(
+                "response.done",
+                response={
+                    "status": "completed",
+                    "usage": {
+                        "input_tokens_details": {"audio_tokens": 7, "text_tokens": 2, "image_tokens": 1},
+                        "output_tokens_details": {"audio_tokens": 5, "text_tokens": 3},
+                    },
+                },
+            )
             socket.push("response.function_call_arguments.delta", call_id="one", delta="broken")
             for _ in range(2):
-                socket.push("response.function_call_arguments.done", call_id="one", name="say", arguments='{"text":"安全测试"}')
+                socket.push(
+                    "response.function_call_arguments.done", call_id="one", name="say", arguments='{"text":"安全测试"}'
+                )
             socket.push("response.done", response={"status": "completed"})
             await until(lambda: socket.sent[-1]["type"] == "response.create")
             text = [c.kwargs for c in s.emit.await_args_list if c.args[0] == "live.transcript"]
@@ -257,14 +274,19 @@ def test_bad_function_arguments_never_execute(socket, arguments):
 def test_delegate_reports_actual_task_result_without_unsolicited_user_text(socket):
     async def run():
         s = Session(config(provider="fake:demo"))
-        async def plan(text):
+
+        async def plan(text, *, user):
+            assert not user
             t = s.tasks.add(text, activate=True)
+
             async def complete():
                 await asyncio.sleep(0)
                 s.tasks.note("本机检查通过", t.id)
                 s.tasks.done(t.id)
+
             s.job = asyncio.create_task(complete())
             return s.describe(t)
+
         s.start = plan
         b = make_backend(SPEC, s.cfg)
         agent = LiveAgent(s, b, None, None)
@@ -298,21 +320,27 @@ def test_no_frame_after_commit_before_more_audio(socket):
 @pytest.mark.parametrize("shutdown", ["client", "error", "socket"])
 def test_closing_cancels_active_delegate_and_all_pumps(socket, shutdown):
     async def run():
-        s = Session(config())
+        s = Session(config(provider="fake:demo"))
         started, released = asyncio.Event(), asyncio.Event()
-        async def pending(brain, t):
+
+        async def pending(brain, t, routine=None):
             try:
                 started.set()
                 await asyncio.Event().wait()
             finally:
                 released.set()
+
         s.plan = pending
         handshake(socket)
         await s.live_start()
         agent = s.live
         try:
-            socket.push("response.function_call_arguments.done", name="task", call_id="job",
-                        arguments=json.dumps({"op": "delegate", "text": "等待演示"}))
+            socket.push(
+                "response.function_call_arguments.done",
+                name="task",
+                call_id="job",
+                arguments=json.dumps({"op": "delegate", "text": "等待演示"}),
+            )
             await asyncio.wait_for(started.wait(), timeout=2)
             assert s.job and not s.job.done() and agent.tasks
             if shutdown == "client":
@@ -365,28 +393,44 @@ def test_fresh_speech_retires_prior_call_and_keeps_session(socket):
 
         agent.tool_act = slow_act
         try:
-            socket.push("response.created", response={"id":"r1"})
-            socket.push("response.function_call_arguments.done", response_id="r1", name="act",
-                        call_id="first", arguments='{"lines":["click @t1"]}')
-            socket.push("response.done", response={"id":"r1","status":"completed"})
+            socket.push("response.created", response={"id": "r1"})
+            socket.push(
+                "response.function_call_arguments.done",
+                response_id="r1",
+                name="act",
+                call_id="first",
+                arguments='{"lines":["click @t1"]}',
+            )
+            socket.push("response.done", response={"id": "r1", "status": "completed"})
             await asyncio.wait_for(pending.wait(), 2)
             socket.push("input_audio_buffer.speech_started")
             await asyncio.wait_for(cancelled.wait(), 2)
             await agent.backend.send_tool_result("first", "act", {"ok": True})
-            socket.push("error", error={"message":"Unknown function call id: first"})
+            socket.push("error", error={"message": "Unknown function call id: first"})
             socket.push("input_audio_buffer.speech_stopped")
-            socket.push("response.function_call_arguments.done", response_id="r1", name="say",
-                        call_id="late", arguments='{"text":"stale"}')
-            socket.push("response.created", response={"id":"r2"})
-            socket.push("response.function_call_arguments.done", response_id="r2", name="say",
-                        call_id="second", arguments='{"text":"ok"}')
-            socket.push("response.done", response={"id":"r2","status":"completed"})
-            await until(lambda: socket.sent[-1]["type"]=="response.create")
+            socket.push(
+                "response.function_call_arguments.done",
+                response_id="r1",
+                name="say",
+                call_id="late",
+                arguments='{"text":"stale"}',
+            )
+            socket.push("response.created", response={"id": "r2"})
+            socket.push(
+                "response.function_call_arguments.done",
+                response_id="r2",
+                name="say",
+                call_id="second",
+                arguments='{"text":"ok"}',
+            )
+            socket.push("response.done", response={"id": "r2", "status": "completed"})
+            await until(lambda: socket.sent[-1]["type"] == "response.create")
             assert [m["item"]["call_id"] for m in socket.sent if "item" in m] == ["second"]
             assert s.live is agent and agent.metrics.interrupts == 1
             assert not any(c.kwargs.get("text") == "stale" for c in s.emit.await_args_list)
         finally:
             await s.close()
+
     asyncio.run(run(), debug=True)
 
 
@@ -397,14 +441,15 @@ def test_reply_batch_waits_for_last_call_and_response_done(socket):
         s.emit = AsyncMock()
         await s.live_start()
         try:
-            socket.push("response.created",response={"id":"r3"})
-            for key in ("a","b"):
-                socket.push("response.function_call_arguments.done",name="say",call_id=key,arguments='{"text":"ok"}')
-                await until(lambda: len(s.live.metrics.tool_calls) == (1 if key=="a" else 2))
+            socket.push("response.created", response={"id": "r3"})
+            for key in ("a", "b"):
+                socket.push("response.function_call_arguments.done", name="say", call_id=key, arguments='{"text":"ok"}')
+                await until(lambda key=key: len(s.live.metrics.tool_calls) == (1 if key == "a" else 2))
                 assert not any(m["type"] == "response.create" for m in socket.sent)
-            socket.push("response.done",response={"id":"r3","status":"completed"})
-            await until(lambda: socket.sent[-1]["type"]=="response.create")
-            assert [m.get("item",{}).get("call_id") for m in socket.sent[1:]] == ["a","b",None]
+            socket.push("response.done", response={"id": "r3", "status": "completed"})
+            await until(lambda: socket.sent[-1]["type"] == "response.create")
+            assert [m.get("item", {}).get("call_id") for m in socket.sent[1:]] == ["a", "b", None]
         finally:
             await s.close()
+
     asyncio.run(run())

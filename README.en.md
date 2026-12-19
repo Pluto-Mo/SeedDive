@@ -1,5 +1,7 @@
 # SeedDive · Mandarin voice control for Mac
 
+> [0.6.0 · macOS desktop / Windows and Linux CLI preview · source builds](docs/base/README.md) · [MCP](MCP-CLIENTS.md) · [PR inventory](docs/base/upstream.md)
+
 [简体中文](README.md) · [Project website](https://starixs.github.io/SeedDive/en/) · [Installation guide](https://starixs.github.io/SeedDive/en/install/) · [How it works](https://starixs.github.io/SeedDive/en/how-it-works/) · [Source release](https://github.com/starixs/SeedDive/releases/latest)
 
 **SeedDive is a Mandarin voice and screen agent for macOS.** Starixs builds it on [Freefall](https://github.com/walidboulanouar/freefall) with ByteDance's Doubao Seed 2.2 Turbo through Volcengine Ark. Ask it to point to a control, preview a plan, or click and type inside the app you share.
@@ -22,7 +24,7 @@ make open
 
 The build installs dependencies and creates a dedicated signing keychain. Its unlock passphrase is stored in the current user's Freefall application support directory. A one-off `make app` build is also possible. Keep the source checkout and virtual environment.
 
-1. In the model setup or **Settings → Models**, select **Doubao (Ark)**. Check the model ID `doubao-seed-2-2-turbo-261215`. Save your Ark key locally in Keychain. A fresh install does not select Doubao automatically.
+1. In the model setup or **Settings → Models**, select **Doubao**. Check the model ID `doubao-seed-2-2-turbo-261215`. Save your Ark key locally in Keychain. A fresh install does not select Doubao automatically.
 2. Check the sharing scope **before** consenting. It can default to the entire screen. Choose **one app**, select **FixtureApp** and keep its window visible. Sharing an app can include more than one of its windows.
 3. Screen Recording is needed to see the app. Grant Accessibility to perform actions, Microphone for voice and Input Monitoring for foreground control. Follow any macOS restart prompt.
 4. Switch to **Guide** and type “请指出搜索按钮，不要点击” (point to Search without clicking). Then try **Background** with “在搜索框输入苹果，再点击 Search”. Check the app for `Results for 苹果`.
@@ -36,7 +38,7 @@ The build installs dependencies and creates a dedicated signing keychain. Its un
 | Background · 后台 | Perform computer use through macOS Accessibility or app-targeted events while the pointer stays put. Support depends on the controls exposed by the app. |
 | Drive · 前台 | Move the real mouse and use the keyboard after explicit permission in Safety. Keep the intended app in front. |
 
-Hold **Control + Space** to talk and release to submit. For successive spoken commands, click the microphone and wait for the listening state. Local voice activity detection groups audio into utterances. Ark receives a complete utterance, relevant screen context and instructions. macOS speaks the reply. This path does not open a full-duplex audio socket.
+Hold **Control + Space** to talk and release to submit. For successive spoken commands, click the microphone and wait for the listening state. Local voice activity detection groups audio into utterances. Ark first transcribes the utterance. The planner then receives an up-to-date image for an addressed request. macOS speaks the reply. This path does not open a full-duplex audio socket.
 
 A new utterance can interrupt pending work. The standalone Mandarin phrase “请停一下” asks it to stop the current task. To stop listening as well, use the floating **Stop** button. Double Esc depends on active input monitoring. Actions already completed cannot be undone automatically.
 
@@ -53,7 +55,7 @@ In one session, synthetic Mandarin speech asked SeedDive to search for Hangzhou 
 The optional [SeedDive setup skill](skills/seeddive-mac-guide/SKILL.md) helps compatible tools explain permissions, configuration and test evidence. The [downloadable guide](https://starixs.github.io/SeedDive/skills/seeddive-mac-guide.zip) includes no executable scripts or credentials.
 
 - [Doubao Seed computer-use provider](src/freefall/providers/ark.py) handles Volcengine Ark Responses, multimodal inputs and plan generation.
-- [Doubao voice interruption (barge-in)](src/freefall/live/ark.py) starts at local speech onset. The [interruption tests](tests/test_ark_interrupt.py) check that late transcripts and canceled plans cannot replay a command. [Stop phrase tests](tests/test_ark_first_plan.py) cover both push-to-talk and continuous voice input.
+- [Doubao voice interruption (barge-in)](src/freefall/live/ark.py) starts at local speech onset. The [interruption tests](tests/test_ark_live.py) check that late transcripts and canceled plans cannot replay a command. [Stop phrase tests](tests/test_voice_e2e.py) cover both push-to-talk and continuous voice input.
 - [Native Swift client](app/Sources/FreefallClient) and [Mandarin controls](app/Sources/FreefallApp/ArkBar.swift) connect to the local [Python execution loop](src/freefall/brain/loop.py).
 
 Read [security and privacy](SECURITY.md) before using sensitive windows. Voice, screenshots, interface labels and context can leave your Mac. Keep risk confirmations on. Never post an API key or personal screen capture in an issue.

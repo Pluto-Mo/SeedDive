@@ -153,9 +153,7 @@ struct ArkBar: View {
         }
         if let note = state.arkPermissionNote ?? state.arkCaptureIssue { return note }
         if state.status == .connecting {
-            return state.arkStartupSlow
-                ? "正在启动本机服务。如出现钥匙串弹窗，请核对申请方是 Freefall 后确认。"
-                : "正在连接新会话，麦克风已关。画面就绪后可以说话。"
+            return "正在连接新会话，麦克风已关。画面就绪后可以说话。"
         }
         if state.status == .off { return "尚未连接，请点重连。" }
         if !state.arkFrameReady { return "正在准备画面，请保持目标窗口可见。" }
@@ -163,7 +161,7 @@ struct ArkBar: View {
         if state.live && !state.liveReady { return "语音正在连接，请等到显示“正在听”再说话。" }
         if !state.barDetail.isEmpty { return state.barDetail }
         if state.live { return "说完后稍停。执行和朗读时，直接开口就能打断。" }
-        return state.effectiveMode.arkHint + "按住 ⌃ 空格说话，点麦克风连续对话。"
+        return state.effectiveMode.arkHint + "按住 \(state.companion.talk.display) 说话，点麦克风连续对话。"
     }
 
     private func send() {

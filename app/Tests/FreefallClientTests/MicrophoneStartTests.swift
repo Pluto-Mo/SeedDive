@@ -17,20 +17,4 @@ import Testing
         try MicStreamer.requireAccess(.authorized) { requests += 1 }
         #expect(requests == 1)
     }
-
-    @Test func failedEngineStartRemovesTheTapAndDropsResidualAudioBeforeRetry() throws {
-        struct DeviceLost: Error {}
-        let mic = MicStreamer()
-        mic.converter = PCMConverter(from: PCMConverter.outputFormat)
-        _ = mic.chunker.push([1, 2, 3])
-        var removals = 0
-        #expect(throws: DeviceLost.self) {
-            try mic.startAfterTap(start: { throw DeviceLost() }, remove: { removals += 1 })
-        }
-        #expect(!mic.running && mic.converter == nil)
-        #expect(mic.chunker.flush() == nil)
-        #expect(removals == 1)
-        try mic.startAfterTap(start: {}, remove: { removals += 1 })
-        #expect(mic.running && removals == 1)
-    }
 }

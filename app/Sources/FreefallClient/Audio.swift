@@ -134,28 +134,39 @@ public final class MicrophonePermission: ObservableObject {
     }
 }
 
+/// The microphone stream `AppState` drives. `MicStreamer` is the real one;
+/// tests substitute a fake that records calls and feeds synthetic PCM.
+public protocol MicrophoneStreaming: AnyObject {
+    var onChunk: ((Data) -> Void)? { get set }
+    var onLevel: ((Double) -> Void)? { get set }
+    var deviceID: UInt32? { get set }
+    func start() throws
+    func stop()
+}
+
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
-public final class MicStreamer {
+public final class MicStreamer: MicrophoneStreaming {
     let engine = AVAudioEngine()
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
     public var onLevel: ((Double) -> Void)?
     public private(set) var running = false
+    /// Core Audio device to open; nil = the system default input.
+    public var deviceID: UInt32?
 
     public init() {}
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
     public enum StartError: Error {
-        case requested, permission, device
+        case requested, permission
 
         public var message: String {
             switch self {
             case .requested: return "Allow microphone access, then try again"
             case .permission: return "Check Microphone in Privacy settings"
-            case .device: return "Check the selected microphone"
             }
         }
     }
@@ -172,38 +183,39 @@ public final class MicStreamer {
         }
     }
 
-    public func start(voiceProcessing: Bool = false) throws {
+    public func start() throws {
         guard !running else { return }
         try Self.requireAccess(Self.permission) {
             AVCaptureDevice.requestAccess(for: .audio) { _ in }
         }
         let input = engine.inputNode
-        if input.isVoiceProcessingEnabled != voiceProcessing {
-            // Some audio devices don't support voice processing. Preserve the
-            // ability to use a headset rather than refusing to open the mic.
-            try? input.setVoiceProcessingEnabled(voiceProcessing)
+        if var id = deviceID, let unit = input.audioUnit {
+            // A device that vanished since Settings listed it: keep the default.
+            _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                     &id, UInt32(MemoryLayout<UInt32>.size))
         }
-        let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate.isFinite, fmt.sampleRate > 0, fmt.channelCount > 0, let conversion = PCMConverter(from: fmt) else {
-            throw StartError.device
-        }
-        converter = conversion
+        let fmt = Self.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
+        converter = PCMConverter(from: fmt)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try startAfterTap(start: { try engine.start() }, remove: { input.removeTap(onBus: 0) })
-    }
-
-    /// If startup throws, stop() would skip cleanup because running is still
-    /// false. Leaving the tap installed prevents the next attempt on this bus.
-    func startAfterTap(start: () throws -> Void, remove: () -> Void) throws {
         do {
-            try start()
-            running = true
+            try engine.start()
         } catch {
-            remove()
-            converter = nil
-            chunker = PCMChunker()
+            // Left in place, this tap makes the next start install a second
+            // one on bus 0, and AVAudioEngine raises an uncaught exception.
+            input.removeTap(onBus: 0)
             throw error
         }
+        running = true
+    }
+
+    /// The format the microphone tap is installed with: the input hardware's
+    /// own (public #1207). After a switch to the saved device, the node's
+    /// output format can still carry the output device's rate (44.1 kHz with
+    /// the input at 48 kHz), and installTap then raises "format mismatch" and
+    /// the mic never starts. `PCMConverter` resamples either way. The node's
+    /// format stays the fallback when the hardware reports none.
+    static func tapFormat(hardware: AVAudioFormat, node: AVAudioFormat) -> AVAudioFormat {
+        hardware.sampleRate > 0 && hardware.channelCount > 0 ? hardware : node
     }
 
     public func stop() {
@@ -220,5 +232,59 @@ public final class MicStreamer {
         guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
         onLevel?(AudioLevel.level(samples))
         for c in chunker.push(samples) { onChunk?(c) }
+    }
+}
+
+/// Watches whether PCM is still arriving while capture is active. Pure and
+/// clock-injected so tests can drive stalls and recoveries without waiting.
+/// Any PCM counts, including silence: only missing callbacks are a stall.
+public struct MicrophoneAudioWatch: Equatable, Sendable {
+    public static let defaultTimeout: TimeInterval = 2.0
+    public let timeout: TimeInterval
+    private var startedAt: TimeInterval?
+    private var lastPCM: TimeInterval?
+    private var warned = false
+
+    public init(timeout: TimeInterval = Self.defaultTimeout) { self.timeout = timeout }
+
+    public var isActive: Bool { startedAt != nil }
+
+    public mutating func start(now: TimeInterval) {
+        startedAt = now
+        lastPCM = nil
+        warned = false
+    }
+
+    public mutating func stop() {
+        startedAt = nil
+        lastPCM = nil
+        warned = false
+    }
+
+    /// A PCM callback arrived. Returns true when this ends a stall that was
+    /// already warned about, so the caller can clear the warning once.
+    @discardableResult
+    public mutating func pcm(now: TimeInterval) -> Bool {
+        guard startedAt != nil else { return false }
+        lastPCM = now
+        let recovered = warned
+        warned = false
+        return recovered
+    }
+
+    /// While a warned stall goes on: seconds since the last PCM (or since
+    /// capture started). nil when there is no warned stall.
+    public func stalledFor(now: TimeInterval) -> TimeInterval? {
+        guard let start = startedAt, warned else { return nil }
+        return now - (lastPCM ?? start)
+    }
+
+    /// True once per stall, when no PCM arrived for `timeout` seconds since
+    /// capture started or the last callback.
+    public mutating func check(now: TimeInterval) -> Bool {
+        guard let start = startedAt, !warned else { return false }
+        guard now - (lastPCM ?? start) >= timeout else { return false }
+        warned = true
+        return true
     }
 }

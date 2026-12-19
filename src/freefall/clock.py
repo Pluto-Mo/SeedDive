@@ -15,6 +15,7 @@ The six clocks for one action (all milliseconds):
 `line_ms` (first token of the line -> newline) is also recorded because it
 shows how long the model took to write the command itself.
 """
+
 from __future__ import annotations
 
 import time
@@ -63,6 +64,14 @@ class ActionTiming:
     feedback_t: float | None = None
     extra: dict = field(default_factory=dict)
 
+    @classmethod
+    def unplanned(cls, turn: int, index: int, command: str, frame_t: float | None, now: float) -> "ActionTiming":
+        """A line sent with no model request (an instant command, MCP or Live
+        act, Insert, a routine replay, a pointer sub-line, a release): taken
+        at `now`, so observation and total stay measured. No model wrote it,
+        so transport, inference and line are not measured (None), never 0."""
+        return cls(turn, index, command, frame_t, request_t=now, line_done_t=now)
+
     def clocks(self) -> dict[str, float | None]:
         headers = self.headers_t if self.headers_t is not None else self.request_t
         return {
@@ -83,18 +92,21 @@ class ActionTiming:
             v = c[name]
             return f"{short}={'-' if v is None else f'{v:.0f}'}"
 
-        return " ".join(
-            [
-                f("observation", "obs"),
-                f("transport", "net"),
-                f("inference", "inf"),
-                f("line", "line"),
-                f("dispatch", "disp"),
-                f("app_response", "app"),
-                f("feedback", "fb"),
-                f("total", "total"),
-            ]
-        ) + " ms"
+        return (
+            " ".join(
+                [
+                    f("observation", "obs"),
+                    f("transport", "net"),
+                    f("inference", "inf"),
+                    f("line", "line"),
+                    f("dispatch", "disp"),
+                    f("app_response", "app"),
+                    f("feedback", "fb"),
+                    f("total", "total"),
+                ]
+            )
+            + " ms"
+        )
 
     def to_dict(self) -> dict:
         d = asdict(self)

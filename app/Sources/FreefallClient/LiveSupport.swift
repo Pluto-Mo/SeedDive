@@ -2,6 +2,8 @@ import AVFoundation
 import AppKit
 import FreefallCore
 
+extension AXNode: ContextNode {}
+
 /// Answers `ax.query`: the actionable elements of the target app (or, only
 /// in a session without a target, the frontmost app) with their frames in
 /// screenshot pixels. The brain matches spoken targets ("the search field",
@@ -32,7 +34,15 @@ public enum AXSearch {
     /// Password fields (NSSecureTextField reports role AXTextField with
     /// subrole AXSecureTextField) are never listed, so their values never leave.
     public static func isSecure(role: String, subrole: String) -> Bool {
-        role == "AXSecureTextField" || subrole == "AXSecureTextField"
+        ElementContext.isSecure(role: role, subrole: subrole)
+    }
+
+    /// The role the brain sees. A search field is a text field with subrole
+    /// AXSearchField and is reported as AXSearchField: the safety gate lets
+    /// Return there search without asking, and never trusts a field's label
+    /// for that ("Email address" is a form field).
+    public static func reportedRole(role: String, subrole: String) -> String {
+        role == "AXTextField" && subrole == "AXSearchField" ? "AXSearchField" : role
     }
 
     public static func elements(of a: NSRunningApplication?, mapping: Mapping?, limit: Int = 300, maxNodes: Int = 4000) -> (String?, [AXElementInfo]) {
@@ -45,30 +55,156 @@ public enum AXSearch {
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
         guard let a, let m = mapping else { return (nil, []) }
         let root = AXNode.application(pid: a.processIdentifier)
-        var out: [(AXNode, AXElementInfo)] = []
-        var stack = root.allWindows
+        let windows = root.allWindows
+        let transient = transientRoots(root, windows: windows).map {
+            (node: $0.node, layer: $0.layer, dialog: ElementContext.inheritedDialogText($0.node))
+        }
+        let found = collect(roots: windows, transient: transient, mapping: m, limit: limit, maxNodes: maxNodes,
+                            read: { $0.attributes($1) }, children: { $0.children },
+                            isSame: { CFEqual($0.element, $1.element) })
+        return (a.localizedName, found)
+    }
+
+    /// The same bounded walk for native AX handles and offline fixture nodes.
+    static func collect<Node>(roots: [Node], transient: [(node: Node, layer: String, dialog: String)] = [],
+                              mapping m: Mapping, limit: Int, maxNodes: Int,
+                              read: (Node, [String]) -> AXAttributes, children: (Node) -> [Node],
+                              isSame: (Node, Node) -> Bool = { _, _ in false }) -> [(Node, AXElementInfo)] {
+        var out: [(Node, AXElementInfo)] = []
+        // Preserve open-container priority, inherited safety context and the
+        // original walk caps. An open container is not walked twice.
+        var stack: [(Node, String, String, String?, Bool)] = roots.map { ($0, "", "", nil, false) }
+        stack += transient.reversed().map { ($0.node, "", $0.dialog, $0.layer, true) }
         var seen = 0
-        while let n = stack.popLast(), seen < maxNodes, out.count < limit {
+        while let (n, ancestor, dialog, inherited, isRoot) = stack.popLast(), seen < maxNodes, out.count < limit {
             seen += 1
-            let role = n.role
-            if isSecure(role: role, subrole: n.subrole) { continue }  // and nothing under it
-            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1,
+            if !isRoot, transient.contains(where: { isSame($0.node, n) }) { continue }
+            let identity = read(n, [kAXRoleAttribute, kAXSubroleAttribute])
+            let role = identity.string(kAXRoleAttribute) ?? "", subrole = identity.string(kAXSubroleAttribute) ?? ""
+            if isSecure(role: role, subrole: subrole) { continue }  // and nothing under it
+            let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
+            let names = roles.contains(role) ? [kAXTitleAttribute, kAXDescriptionAttribute, kAXPositionAttribute, kAXSizeAttribute]
+                                            : [kAXTitleAttribute, kAXDescriptionAttribute]
+            let display = read(n, names)
+            let title = display.string(kAXTitleAttribute) ?? "", label = display.string(kAXDescriptionAttribute) ?? ""
+            if roles.contains(role), let f = display.frame, f.width > 1, f.height > 1,
                let p0 = m.toShot(f.minX, f.minY), let p1 = m.toShot(min(f.maxX, m.display.x + m.display.widthPt - 0.5),
                                                                      min(f.maxY, m.display.y + m.display.heightPt - 0.5))
             {
-                let title = n.title, label = n.label, id = n.identifier
-                let placeholder = n.string("AXPlaceholderValue") ?? ""
-                let value = String((n.value ?? "").prefix(120))
-                if !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty) {
-                    out.append((n, AXElementInfo(role: role, title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
+                let detail = read(n, [kAXIdentifierAttribute, "AXPlaceholderValue", kAXHelpAttribute, kAXValueAttribute])
+                let id = detail.string(kAXIdentifierAttribute) ?? ""
+                let placeholder = detail.string("AXPlaceholderValue") ?? ""
+                let help = String((detail.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
+                let value = String((detail.string(kAXValueAttribute) ?? "").prefix(120))
+                let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
+                if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
+                    let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
+                    out.append((n, AXElementInfo(role: reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
                                                  id: id.nilIfEmpty, value: value.nilIfEmpty,
-                                                 x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y))))
+                                                 x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y),
+                                                 help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
+                                                 dialog: dialog.nilIfEmpty, layer: layer)))
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
-            if !AXNode.textRoles.contains(role) { stack.append(contentsOf: n.children.reversed()) }
+            if !AXNode.textRoles.contains(role) {
+                let own = title.isEmpty ? label : title
+                let childAncestor = ElementContext.ancestor(role: role, ownName: own, inherited: ancestor)
+                let childDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own)
+                    ? dialogText(roots: children(n), title: own, read: read, children: children) : dialog
+                stack.append(contentsOf: children(n).reversed().map { ($0, childAncestor, childDialog, layer, false) })
+            }
         }
-        return (a.localizedName, out)
+        return out
+    }
+
+    /// The app's open menus, popovers, sheets and dialogs, found cheaply
+    /// (a few attribute reads, no tree walk): dialog windows, sheets and
+    /// popovers directly in a window, menus and popovers hanging off the
+    /// app (context and pop-up menus), the open menu of the menu bar, and
+    /// the container the focused element sits in. Closed menus have no
+    /// frame and are left out. Never another app: everything comes from `root`.
+    static func transientRoots(_ root: AXNode, windows: [AXNode]) -> [(node: AXNode, layer: String)] {
+        var out: [(node: AXNode, layer: String)] = []
+        func add(_ n: AXNode) {
+            guard let layer = ElementContext.layer(role: n.role, subrole: n.subrole) else { return }
+            guard let f = n.frame, f.width > 1, f.height > 1 else { return }
+            if out.contains(where: { CFEqual($0.node.element, n.element) }) { return }
+            out.append((n, layer))
+        }
+        root.children.forEach(add)  // context and pop-up menus
+        for w in windows {
+            add(w)  // a dialog or alert window
+            w.children.forEach(add)  // its sheet or popover
+        }
+        // An open menu bar menu hangs off its selected item.
+        if let bar = root.node(kAXMenuBarAttribute) {
+            for item in bar.children where (item.attr(kAXSelectedAttribute) as? Bool) == true { item.children.forEach(add) }
+        }
+        // Focus sits in what just opened (a menu item, a popover's field).
+        var p = root.focused
+        for _ in 0..<16 {
+            guard let n = p else { break }
+            let role = n.role
+            if ElementContext.layer(role: role, subrole: n.subrole) != nil {
+                add(n)
+                break
+            }
+            if role == "AXApplication" || role == "AXWindow" { break }
+            p = n.parent
+        }
+        return out
+    }
+
+    /// A dialog's title and the text in it (static texts, a bounded walk,
+    /// never under a password field), for the gate: "Delete “Report 12”?
+    /// This cannot be undone."
+    static func dialogText(_ d: AXNode, title: String, maxNodes: Int = 80) -> String {
+        dialogText(roots: d.children, title: title, maxNodes: maxNodes, read: { $0.attributes($1) }, children: { $0.children })
+    }
+
+    static func dialogText<Node>(roots: [Node], title: String, maxNodes: Int = 80,
+                                 read: (Node, [String]) -> AXAttributes, children: (Node) -> [Node]) -> String {
+        var texts: [String] = []
+        var stack = Array(roots.reversed())
+        var seen = 0
+        while let n = stack.popLast(), seen < maxNodes {
+            seen += 1
+            let identity = read(n, [kAXRoleAttribute, kAXSubroleAttribute])
+            let role = identity.string(kAXRoleAttribute) ?? ""
+            if isSecure(role: role, subrole: identity.string(kAXSubroleAttribute) ?? "") { continue }
+            if role == "AXStaticText", let v = read(n, [kAXValueAttribute]).string(kAXValueAttribute), !v.isEmpty { texts.append(v) }
+            stack.append(contentsOf: children(n).reversed())
+        }
+        return ElementContext.dialogText(title: title, texts: texts)
+    }
+
+    /// The focused element of the app AX may read (`app(target:bound:)`):
+    /// its role, name (title, description, placeholder, help, else its
+    /// nearest named ancestor) and the dialog around it. Never a value.
+    /// Call it off the main thread: an app that hangs answers late.
+    public static func focus(of a: NSRunningApplication?) -> (role: String, title: String, context: String)? {
+        guard let a else { return nil }
+        let root = AXNode.application(pid: a.processIdentifier)
+        AXUIElementSetMessagingTimeout(root.element, 0.1)
+        guard let f = root.focused else { return nil }
+        let role = isSecure(role: f.role, subrole: f.subrole) ? "AXSecureTextField" : reportedRole(role: f.role, subrole: f.subrole)
+        var title = ElementContext.name(title: f.title, label: f.label, placeholder: f.string("AXPlaceholderValue") ?? "",
+                                        help: f.string(kAXHelpAttribute) ?? "")
+        var context = ""
+        var p = f.parent
+        var depth = 0
+        while let n = p, depth < 12, n.role != "AXApplication" {
+            depth += 1
+            let own = n.title.isEmpty ? n.label : n.title
+            if title.isEmpty, n.role != "AXWindow", !own.isEmpty { title = String(own.prefix(ElementContext.nameLimit)) }
+            if context.isEmpty, ElementContext.isDialog(role: n.role, subrole: n.subrole, title: own) {
+                context = dialogText(n, title: own)
+            }
+            if !title.isEmpty && !context.isEmpty { break }
+            p = n.parent
+        }
+        return (role, title, context)
     }
 
     /// The app's on-screen window rectangles in frame pixels (the same

@@ -4,12 +4,16 @@ One file per session under `runs/`. Each line is a JSON object with `t`
 (session seconds), `type` and fields. Frames are not stored, only their
 sizes and timestamps. Typed text is stored, so treat runs/ as private.
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sys
 import time
 import uuid
+from codecs import BOM_UTF8
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -37,13 +41,35 @@ class Telemetry:
         if not self._fh:
             return
         rec = {"t": round(self.clock.now(), 4), "type": type_, **fields}
-        self._fh.write(json.dumps(rec, default=str) + "\n")
-        self._fh.flush()
+        line = json.dumps(rec, default=str) + "\n"
+        try:
+            self._fh.write(line)
+            self._fh.flush()
+        except OSError as exc:
+            # The run log only records the session: a full disk or a lost
+            # folder must not end the task it describes. Stop writing for good,
+            # so the file keeps every whole record before this one and at most
+            # an unterminated last line, and say so once (the path, no record).
+            fh, self._fh = self._fh, None
+            with contextlib.suppress(OSError):
+                fh.close()
+            self._warn("stopped: cannot write", exc)
 
     def close(self) -> None:
-        if self._fh:
-            self._fh.close()
-            self._fh = None
+        fh, self._fh = self._fh, None
+        if not fh:
+            return
+        try:
+            fh.close()
+        except OSError as exc:
+            # Every record was already flushed, but some systems (a network
+            # drive, a disk removed at the end) report a delayed write error
+            # only here. The session's outcome stands: say so once.
+            self._warn("may be incomplete: cannot close", exc)
+
+    def _warn(self, what: str, exc: OSError) -> None:
+        with contextlib.suppress(OSError):  # a stderr that is gone too
+            print(f"run log {what} {self.path}: {exc.strerror or exc}", file=sys.stderr, flush=True)
 
 
 class RunRecordError(ValueError):
@@ -54,8 +80,16 @@ class RunRecordError(ValueError):
 
 def iter_run(path: str | Path) -> Iterator[dict[str, Any]]:
     """Read events in order, identifying a possibly interrupted final write."""
-    with Path(path).open("rb") as fh:
+    path = Path(path)
+    if path.exists() and not path.is_file():
+        # A device such as /dev/zero, or a FIFO: reading it never ends, so it
+        # is not a run log. Reported like any other unreadable record.
+        raise RunRecordError(0, "not a regular file")
+    with path.open("rb") as fh:
         for lineno, row in enumerate(fh, 1):
+            # Windows PowerShell may prepend a BOM to the file, never to each record.
+            if lineno == 1:
+                row = row.removeprefix(BOM_UTF8)
             if not row.strip():
                 continue
             unterminated = not row.endswith(b"\n")
@@ -65,7 +99,8 @@ def iter_run(path: str | Path) -> Iterator[dict[str, Any]]:
                 line = row.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise RunRecordError(
-                    lineno, "invalid UTF-8",
+                    lineno,
+                    "invalid UTF-8",
                     unterminated=unterminated and exc.reason == "unexpected end of data",
                 ) from None
             try:

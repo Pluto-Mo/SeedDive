@@ -1,5 +1,9 @@
 """~/.freefall holds the brain's control socket, so it must stay private (0700)."""
 
+import ntpath
+import os
+import sys
+
 import pytest
 
 from freefall.server import socket_path
@@ -13,6 +17,7 @@ def mode(path):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     return tmp_path
 
 
@@ -22,8 +27,18 @@ def test_task_store_creates_a_private_data_dir(home):
 
 
 def test_cli_then_brain_works_on_a_fresh_home(home):
+    # Check Windows home resolution even on POSIX runners.
+    assert ntpath.expanduser("~") == str(home)
     TaskStore(home / ".freefall" / "tasks.sqlite").close()
-    assert socket_path(8765) == home / ".freefall" / "control-8765.sock"
+    endpoint = "control-8765.json" if sys.platform == "win32" else "control-8765.sock"
+    path = socket_path(8765)
+    expected = home / ".freefall" / endpoint
+    if sys.platform == "win32" or len(os.fsencode(expected)) <= 103:
+        assert path == expected
+    else:
+        assert path.name == endpoint and len(os.fsencode(path)) <= 103
+        assert mode(path.parent) == 0o700
+        path.parent.rmdir()
 
 
 def test_brain_tightens_a_dir_others_could_only_read(home):
@@ -40,3 +55,37 @@ def test_brain_still_refuses_a_dir_others_could_write(home, unsafe):
     with pytest.raises(PermissionError):
         socket_path(8765)
     assert mode(home / ".freefall") == unsafe
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses a protected endpoint file")
+def test_long_multibyte_homes_use_distinct_private_unix_sockets(home, monkeypatch):
+    import socket
+    from freefall import mcp
+
+    paths = []
+    try:
+        for suffix in ("one", "two"):
+            folder = home / ("资料" * 25 + suffix)
+            folder.mkdir()
+            monkeypatch.setenv("HOME", str(folder))
+            path = socket_path(9876)
+            paths.append(path)
+            assert path == mcp.socket_path(9876)
+            assert len(os.fsencode(path)) <= 103 and mode(path.parent) == 0o700
+            assert not path.parent.is_symlink()
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(path))
+            path.unlink()
+        assert paths[0].parent != paths[1].parent
+        paths[0].parent.rmdir()
+        paths[0].parent.symlink_to(paths[1].parent, target_is_directory=True)
+        monkeypatch.setenv("HOME", str(home / ("资料" * 25 + "one")))
+        with pytest.raises(PermissionError):
+            socket_path(9876)
+    finally:
+        for path in paths:
+            if path.parent.is_symlink():
+                path.parent.unlink()
+            elif path.parent.exists():
+                path.unlink(missing_ok=True)
+                path.parent.rmdir()

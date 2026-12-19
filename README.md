@@ -24,7 +24,13 @@
 
 > **源码公开，禁止未经授权的商业使用。** Starixs 有权许可的新增部分采用 [PolyForm Noncommercial 1.0.0](LICENSE)。上游和既有 MIT 授权继续有效。[查看许可范围](NOTICE.md)
 
-## 连说四句话，收藏一张西湖日落
+## 跨平台源码版 0.6.0
+
+这一版基于 Freefall [v0.3.0](https://github.com/walidboulanouar/freefall/releases/tag/v0.3.0) 及其后 [6 笔主线提交](https://github.com/walidboulanouar/freefall/compare/v0.3.0...67d375713405aab12cea4bc5eadab121d822af71)，保留 SeedDive 的中文浮窗、单应用共享和中文语音。macOS 提供原生应用。Windows 和 Linux 提供预览版 Rust 命令行客户端。请从源码构建，这次没有发布新安装包。
+
+[平台与版本说明](docs/base/README.md) · [上游代码与选取理由](docs/base/upstream.md) · [MCP 接入](MCP-CLIENTS.md) · [离线评测](scripts/bench_regressions.md)
+
+## 连说四句话，收藏一张西湖日落（旧版实测）
 
 <p align="center">
   <a href="https://starixs.github.io/SeedDive/gif/#album"><img src="docs/seeddive/gallery.gif" width="560" alt="搜杭州、打开第二张、收藏，再打开收藏夹核对《西湖日落》。"></a>
@@ -64,7 +70,7 @@
 - **只想停下这一轮**　单独说「请停一下」。连续语音仍可能继续收音。「停止播放」则会按一条完整指令处理。
 - **要同时关麦**　点浮窗「停止」。输入监听生效时，也可在 1 秒内连按两次 Esc。已执行的操作无法自动撤销。
 
-[豆包语音打断的实现](src/freefall/live/ark.py) · [迟到的转写与重复执行测试](tests/test_ark_interrupt.py) · [停止短句测试](tests/test_ark_first_plan.py)
+[豆包语音打断的实现](src/freefall/live/ark.py) · [迟到的转写与重复执行测试](tests/test_ark_live.py) · [停止短句测试](tests/test_voice_e2e.py)
 
 <a id="install"></a>
 
@@ -82,9 +88,9 @@ open -g app/build/FixtureApp.app
 make open
 ```
 
-`make app-stable` 需要 OpenSSL，会创建专用本机签名钥匙串。签名用的解锁口令保存在当前用户的 Freefall 应用支持目录。重复构建时请沿用同一签名。只体验一次也可把它替换为 `make app`。
+`make app-stable` 需要 OpenSSL，会创建专用本机签名钥匙串。签名用的解锁口令保存在当前用户的 Freefall 应用支持目录。重复构建时请沿用同一签名。只体验一次也可把它替换为 `make app-adhoc`。
 
-1. **先选豆包。** 安装后菜单栏和系统授权列表中的应用仍叫 **Freefall**。首次向导的模型页或 Settings → Models 里，主动选 **Doubao (Ark)**。核对模型 ID 为 `doubao-seed-2-2-turbo-261215`，在本机保存密钥。首次安装不会自动选豆包。
+1. **先选豆包。** 安装后菜单栏和系统授权列表中的应用仍叫 **Freefall**。首次向导的模型页或 Settings → Models 里，主动选 **Doubao**。核对模型 ID 为 `doubao-seed-2-2-turbo-261215`，在本机保存密钥。首次安装不会自动选豆包。
 2. **先限制共享。** 在共享页或 Settings → Privacy 选「仅一个应用」，再选 **FixtureApp**。确认接收方和范围后同意。默认配置可能共享整个屏幕，请先核对。
 3. **按需授权。** 看画面需要屏幕录制，实际操作需要辅助功能，说话需要麦克风。若 macOS 提示退出重开，请按提示操作。只在系统要求时启用输入监控。
 4. **先试指导。** 等窗口显示就绪，问「请指出搜索按钮，不要点击」。能指对后，切到后台，说「在搜索框输入苹果，再点击 Search」。看到 `Results for 苹果` 后接着说「打开第二项」。
@@ -106,7 +112,7 @@ SeedDive 是一款能读懂图形界面的桌面智能体（GUI agent）。它�
 | 规划动作、回答结构化问题、核对执行结果 | 同一个 Seed 模型和本机检查 | [会话配置](src/freefall/cli.py) · [执行循环](src/freefall/brain/loop.py) |
 | 执行点击和输入、标记屏幕、系统语音朗读 | Mac | [原生客户端](app/Sources/FreefallClient) · [中文浮窗](app/Sources/FreefallApp/ArkBar.swift) |
 
-这里的「全套」指上表中的模型侧任务。当前版本使用方舟 Responses 接口，连续收音在本机分句，整段音频随当前画面和必要上下文送入模型。回复由 macOS 朗读。它不依赖额外的云端语音识别或合成服务，也不使用原生全双工音频连接。
+这里的「全套」指上表中的模型侧任务。当前版本使用方舟 Responses 接口，连续收音在本机分句，先单独识别音频，确认是给助手的请求后再用最新画面和必要上下文规划。回复由 macOS 朗读。它不依赖额外的云端语音识别或合成服务，也不使用原生全双工音频连接。
 
 请避开含有个人资料、凭据、付款信息或未公开工作内容的窗口。模型会犯错，环境声也可能进入请求。保留高风险操作确认，先在测试窗口试用。[数据处理与私密报告](SECURITY.md)
 
@@ -118,7 +124,7 @@ SeedDive 是一款能读懂图形界面的桌面智能体（GUI agent）。它�
 
 **用豆包控制 Mac，需要开通 ChatGPT 吗？**
 
-选择 Doubao (Ark) 后，只需为方舟北京地域的豆包模型准备调用权限和额度。已有 ChatGPT 订阅不能抵扣方舟费用。
+选择 Doubao 后，只需为方舟北京地域的豆包模型准备调用权限和额度。已有 ChatGPT 订阅不能抵扣方舟费用。
 
 **能只共享一个应用吗？**
 
@@ -154,9 +160,9 @@ SeedDive 由 [Starixs](https://github.com/starixs) 独立发布。项目基于 [
 
 上游的豆包适配分为 [#396 屏幕规划与按键语音](https://github.com/walidboulanouar/freefall/pull/396) 和 [#988 可打断的连续语音](https://github.com/walidboulanouar/freefall/pull/988)。它们单独评审。上面的 5 笔署名记录未把这两个 PR 计入。感谢 Freefall 作者和所有贡献者。SeedDive 是社区独立项目，与字节跳动、火山引擎及 OpenAI 无官方隶属或背书关系。
 
-## 这一版验证了什么
+## 0.5.4 及更早版本的验证记录
 
-本项目面向 **macOS**。本次主线的 Python 回归有 883 项通过、13 项跳过。其中 [90 项豆包语音打断测试](tests/test_ark_interrupt.py)用合成音频和模拟转写，检查短暂起音、连续停止、音频包损坏和风扇底噪下的表现。测试会核对取消后有没有丢弃残句、默认停顿 700 毫秒后新指令有没有完整提交一次，以及正常说完一句能否及时结束录音分段。这些测试没有开启麦克风或调用云端模型。
+本项目面向 **macOS**。本次主线的 Python 回归有 883 项通过、13 项跳过。其中 [90 项豆包语音打断测试](tests/test_ark_live.py)用合成音频和模拟转写，检查短暂起音、连续停止、音频包损坏和风扇底噪下的表现。测试会核对取消后有没有丢弃残句、默认停顿 700 毫秒后新指令有没有完整提交一次，以及正常说完一句能否及时结束录音分段。这些测试没有开启麦克风或调用云端模型。
 
 0.5.3 发布时的 Swift 运行记录共 242 项。用合成普通话「请停一下」调用真实模型，按键转写和连续对话两种路径都取消了模拟中的旧任务，均未生成新计划或控件操作。
 

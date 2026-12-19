@@ -1,8 +1,11 @@
 """Freefall MCP tools. The app is the only live input backend."""
 
 import asyncio
+import functools
 import hmac
+import itertools
 import json
+import math
 import os
 import sys
 from contextlib import asynccontextmanager
@@ -16,9 +19,14 @@ from starlette.responses import Response
 from pydantic import BaseModel, Field
 
 from ..config import load_config
-from ..server import Session, socket_path
+from ..server import Session, _task_id_start, socket_path
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
+QUERY_TIMEOUT_S = 10.0
+
+# freefall_wait_task: how often it asks the brain, and the longest one call waits.
+WAIT_POLL_S = 0.5
+WAIT_MAX_S = 120.0
 
 
 class LocalHTTP(FastMCP):
@@ -34,8 +42,11 @@ class LocalHTTP(FastMCP):
                 if scope["type"] == "http":
                     values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
                     if len(values) != 1 or not hmac.compare_digest(values[0], expected):
-                        return await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
+                        return await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(
+                            scope, receive, send
+                        )
                 await next_app(scope, receive, send)
+
             return handle
 
         app.add_middleware(authenticate)
@@ -53,6 +64,12 @@ class Decision(BaseModel):
 class Bridge:
     def __init__(self):
         self.local = None
+        # Task ids for every local session of this bridge. One is dropped
+        # whenever the app answers, so each new one would count from 1 again
+        # and an old id could answer for a newer task. One counter, in this
+        # process's own block of ids (as the Hub's, public #1039 and #1159),
+        # also keeps ids apart across MCP server restarts.
+        self.task_ids = functools.partial(next, itertools.count(_task_id_start()))
 
     async def close(self):
         if self.local:
@@ -68,14 +85,18 @@ class Bridge:
             port, token = int(endpoint["port"]), endpoint["token"]
             if not isinstance(token, str):
                 return None
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection("127.0.0.1", port, limit=16 << 20), 5
-            )
+            async with asyncio.timeout(5):
+                reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=16 << 20)
         except (OSError, ValueError, KeyError, TypeError, TimeoutError):
             return None
         return reader, writer, token
 
     async def call(self, op, **args):
+        return (await self.call_from(op, **args))[1]
+
+    async def call_from(self, op, **args):
+        """Pair the answer with the responding session. Older hubs omit the
+        identifier. A wait must never continue through a change of session."""
         path = socket_path(int(os.getenv("FREEFALL_PORT", "8765")))
         conn = None
         if sys.platform == "win32":
@@ -91,22 +112,41 @@ class Bridge:
             request = dict(op=op, **args)
             if token is not None:
                 request["token"] = token
+            # Queries share one budget for sending and receiving. Actions may
+            # wait for confirmation or run a whole batch of commands.
+            deadline = asyncio.timeout(QUERY_TIMEOUT_S if op in ("observe", "tasks", "task_status", "status") else None)
             try:
-                writer.write(json.dumps(request).encode() + b"\n")
-                await writer.drain()
-                response = json.loads(await reader.readline())
+                async with deadline:
+                    writer.write(json.dumps(request).encode() + b"\n")
+                    await writer.drain()
+                    raw = await reader.readline()
+            except TimeoutError:
+                if not deadline.expired():
+                    raise
+                raise ValueError("Brain control query timed out") from None
             finally:
                 writer.close()
+            if not raw:
+                raise ValueError("brain closed control connection without a response")
+            try:
+                response = json.loads(raw)
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"invalid response from brain: {type(exc).__name__}") from None
+            if not isinstance(response, dict):
+                raise ValueError("invalid response from brain: expected a JSON object")
             if token is not None and response.get("error") == "unauthorized":
-                response = {}  # endpoint file from an older run: use the local session
+                response = {"offline": True}  # stale endpoint, hub rejected it before dispatch
             if "error" in response:
                 raise ValueError(response["error"])
             if "value" in response:
                 await self.close()
-                return response["value"]
+                return ("app", response.get("session")), response["value"]
+            if response.get("offline") is not True:
+                raise ValueError("invalid response from brain: missing result")
         if not self.local:
-            self.local = Session(load_config())
-        return await self.local.call(op, **args)
+            self.local = Session(load_config(), task_ids=self.task_ids)
+        local = self.local
+        return local, await local.call(op, **args)
 
 
 def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
@@ -132,7 +172,9 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
     @m.tool()
     async def freefall_observe():
-        """Return the latest JPEG, frame sequence, mode, label and task states."""
+        """Return the latest JPEG, frame sequence, mode, label, task states and the
+        accessibility element table (`#N role "name" @x,y` — the ids freefall_act's
+        element commands take in modes that need them)."""
         data = await bridge.call("observe")
         jpeg = data.pop("jpeg")
         return [
@@ -149,18 +191,78 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
     ) -> dict:
         """Start a task in `mode`, or in the app's current mode (Background by default; dry-run
         without the app). Poll freefall_task_status with task_id. Drive needs explicit app consent."""
-        return await bridge.call(
-            "run_task", text=text, mode=mode, provider=provider, decider=decider
-        )
+        return await bridge.call("run_task", text=text, mode=mode, provider=provider, decider=decider)
 
     @m.tool()
     async def freefall_task_status(id: int) -> dict:
-        """Look up one task by numeric ID, including notes and completion state."""
+        """Look up one task by the numeric task_id freefall_run_task returned, as `id`: its state,
+        notes and outcome ("needs_input" when it ended on a question for the user,
+        "completed", "stopped", or null while running). Treat the id as an opaque number. After a reconnect, a brain restart
+        or an upgrade an earlier id may be unknown; then its outcome is unavailable, so check
+        what actually happened before submitting the task again. An unknown id never answers
+        for another task."""
         return await bridge.call("task_status", id=id)
 
     @m.tool()
+    async def freefall_wait_task(id: int, timeout_s: float = 30.0) -> dict:
+        """Wait until the task `id` from freefall_run_task ends, then return its status, as
+        freefall_task_status does, plus `timed_out`. It checks about every half second for
+        `timeout_s` seconds (1 to 120, default 30). If the task ends by the last check, which can
+        come up to half a second after `timeout_s`, you get its result with `timed_out: false`;
+        otherwise its current status with `timed_out: true`, and you can call it again on the
+        same id to keep waiting. If the session that ran the task closes while waiting, the
+        result is an unknown task error, never another task's result: check what happened
+        before submitting it again."""
+        if not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s):
+            raise ValueError("timeout_s must be a number of seconds, 1 to 120")
+        deadline = asyncio.get_running_loop().time() + min(max(float(timeout_s), 1.0), WAIT_MAX_S)
+        call_from = getattr(bridge, "call_from", None)
+        pinned = None
+        while True:
+            if call_from is None:  # a Session handed in directly: one backend
+                status = await bridge.call("task_status", id=id)
+            else:
+                backend, status = await call_from("task_status", id=id)
+                if pinned is None:
+                    pinned = backend
+                elif backend != pinned:
+                    # The app or a new local session answered: its task with this
+                    # id is not the one this call started waiting on (#1159).
+                    raise ValueError("unknown task: the session that ran it closed while waiting")
+            if status.get("outcome") is not None:
+                return {**status, "timed_out": False}
+            if "outcome" not in status and status.get("state") in ("done", "stopped"):
+                return {**status, "timed_out": False}  # an older brain: no outcome field
+            if asyncio.get_running_loop().time() >= deadline:
+                return {**status, "timed_out": True}
+            await asyncio.sleep(WAIT_POLL_S)
+
+    @m.tool()
+    async def freefall_status() -> dict:
+        """Return the mode, the menu bar label, whether a task is running, whether the app is
+        holding the screen back, and the model specs in use, plus the `providers` and `deciders`
+        freefall_run_task accepts. No screenshot is taken or sent: use it before acting, and
+        freefall_observe when you need the screen. With the app connected, the app's brain
+        answers, so it must be new enough to have this tool too (v0.3.0 is not); an older one
+        gives an error that says to update it."""
+        try:
+            return await bridge.call("status")
+        except ValueError as exc:
+            if str(exc) != "unknown operation":
+                raise
+            # An older brain with the app connected (public #1941): its answer is
+            # the only true one, so no local fallback, which would describe
+            # another session. The other tools still work with it.
+            raise ValueError(
+                "the running Freefall brain is older than this MCP server and has no status: "
+                "update the app or the brain to the same version, or use freefall_observe"
+            ) from None
+
+    @m.tool()
     async def freefall_tasks() -> list[dict]:
-        """List this session's active, queued, done and stopped tasks."""
+        """List this session's active, queued, done and stopped tasks. Each has `outcome`:
+        "needs_input" (done on a question for the user: bring it back to them), "completed",
+        "stopped", or null while active or queued."""
         return await bridge.call("tasks")
 
     @m.tool()
@@ -173,15 +275,18 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         """Hand one short mouse step, e.g. 'Click the "Apply" button', to the pointer lane (Dexter).
         Its clicks, moves and scrolls run through safety in the current mode. Needs FREEFALL_POINTER
         and a client capturing one target app."""
+        instruction = instruction.strip()
+        if not instruction:
+            # Otherwise the empty line reaches the command parser and comes back
+            # as "invalid command batch", which names neither the tool nor the argument.
+            raise ValueError("point needs an instruction, e.g. 'Click the \"Apply\" button'")
         quoted = instruction.replace("\\", "\\\\").replace('"', '\\"')
         return await bridge.call("act", lines=[f'point "{quoted}"'])
 
     @m.tool()
     async def freefall_decide(questions: list[Decision]) -> list[dict]:
         """Ask predicate, choice (options) or score (levels) questions about the screen without acting."""
-        return await bridge.call(
-            "decide", questions=[q.model_dump() for q in questions]
-        )
+        return await bridge.call("decide", questions=[q.model_dump() for q in questions])
 
     @m.tool()
     async def freefall_stop() -> dict:

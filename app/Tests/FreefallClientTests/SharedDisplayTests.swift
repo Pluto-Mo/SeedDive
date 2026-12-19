@@ -29,63 +29,22 @@ import FreefallCore
         #expect(moved([(4000, 0, 420, 368)]) == nil)
     }
 
-    @MainActor @Test func ignoresOldCallbacksAndRetiresOnlyTheOriginalView() {
+    @MainActor @Test func retiringTheScreenDropsItsCoordinatesAndOldUIReads() {
         var config = SessionConfig()
         config.captureMode = .app
         config.targetApp = "SharedFixture"
         let session = ClientSession(config: config)
-        let source = ScreenCapturer(options: config.capture, clock: session.clock) { _ in }
-        source.bound = process
-        let map = Mapping(shotW: 872, shotH: 768, display: main)
-        session.capturer = source
-        session.history.record(seq: 17, ts: 1, changedRect: nil)
+        var retirements = 0
+        session.events.willMoveCapture = { retirements += 1 }
+        let map = Displays.mapping(for: main)
+        session.frames[1] = map
         session.latest = map
-        session.frames[17] = map
-        session.pendingElements = (17, map)
-        let table = session.tables.add([])
-        var stops: [Int] = []
-        session.events.willMoveCapture = { [weak session] in
-            stops.append(Int(session?.connection.sentEvents ?? -1))
-        }
-        let reused = ProcessIdentity(pid: process.pid, startSec: 101, startUsec: 0)
-        #expect(!session.retireDisplay(source, target: process, seq: 17, current: reused))
-        #expect(!session.retireDisplay(source, target: process, seq: 17, current: nil))
-        #expect(!session.retireDisplay(source, target: process, seq: 16, current: process))
-        #expect(!session.stopped && !source.stopped && session.tables.latest == table)
-        #expect(session.retireDisplay(source, target: process, seq: 17, current: process))
-        #expect(session.connection.sentEvents == 1)
-        #expect(session.stopped && source.stopped)
-        #expect(session.frames.isEmpty && session.latest == nil)
-        #expect(session.pendingElements == nil && session.tables.latest == nil)
-        #expect(session.history.latest?.seq == 17)
-        #expect(!session.retireDisplay(source, target: process, seq: 17, current: process))
-        #expect(stops == [0])  // once, and before the stop goes over the wire
-        let moved = session.makeCapturer(moving: process)
-        #expect(moved.bound == process && moved.options.mode == .app)
-        #expect(moved.options.targetApp == String(process.pid))
-        session.close()
-    }
-
-    @MainActor @Test func firstRequestAfterAMoveRefreshesTheControls() {
-        var config = SessionConfig()
-        config.captureMode = .app
-        config.targetApp = "SharedFixture"
-        let session = ClientSession(config: config)
-        session.userStop()
-        session.capturer = session.makeCapturer(moving: process)
-        let map = Mapping(shotW: 436, shotH: 384, display: left)
-        session.history.record(seq: 18, ts: 2, changedRect: nil)
-        session.latest = map
-        session.readingElements = true  // an outstanding read makes this one queue, without real AX
-        session.refreshElements(seq: 18, mapping: map)
-        #expect(session.pendingElements == nil && session.stopped)
-        session.sendText("Where is Search?")
-        #expect(!session.stopped && session.pendingElements?.seq == 18)
-        #expect(session.pendingElements?.mapping == map)
-        session.pendingElements = nil
-        session.userStop()
-        session.startLive()
-        #expect(session.pendingElements?.seq == 18)
-        session.close()
+        session.pendingElements = (1, map)
+        session.retireDisplay()
+        #expect(retirements == 1)
+        #expect(session.stopped)
+        #expect(session.frames.isEmpty && session.latest == nil && session.pendingElements == nil)
+        session.resumeInput()
+        #expect(!session.stopped && session.latest == nil)
     }
 }

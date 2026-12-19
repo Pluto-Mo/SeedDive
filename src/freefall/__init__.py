@@ -5,4 +5,4 @@ The desktop agent uses the Freefall client and Python service. Select Doubao
 client, plugins and existing local configurations can keep using the same API.
 """
 
-__version__ = "0.5.4"
+__version__ = "0.6.0"

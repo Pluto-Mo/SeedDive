@@ -13,23 +13,14 @@ def validate(questions):
     for q in questions:
         if not q.name or q.kind not in ("predicate", "choice", "score"):
             raise ValueError("Invalid question")
-        if q.kind == "choice" and (
-            not q.options or len(set(q.options)) != len(q.options) or len(q.options) < 2
-        ):
+        if q.kind == "choice" and (not q.options or len(set(q.options)) != len(q.options) or len(q.options) < 2):
             raise ValueError("Provide at least two distinct options")
-        if (
-            q.kind == "score"
-            and q.levels is not None
-            and (type(q.levels) is not int or not 2 <= q.levels <= 10)
-        ):
+        if q.kind == "score" and q.levels is not None and (type(q.levels) is not int or not 2 <= q.levels <= 10):
             raise ValueError("Provide 2 to 10 score levels")
 
 
 def levels(q):
-    return [
-        f"Level {i} on a scale from 0 to {(q.levels or 5) - 1}"
-        for i in range(q.levels or 5)
-    ]
+    return [f"Level {i} on a scale from 0 to {(q.levels or 5) - 1}" for i in range(q.levels or 5)]
 
 
 def number(value, maximum=1):
@@ -112,12 +103,8 @@ class StructuredDecider:
     def __init__(self, provider: Provider):
         self.provider = provider
         self.name = f"structured:{provider.name}"
-        self.verified_reply = ""
-        self._verification = None
 
-    async def decide(
-        self, questions: list[Question], *, text="", images=(), state=None
-    ):
+    async def decide(self, questions: list[Question], *, text="", images=(), state=None):
         if not questions:
             return []
         validate(questions)
@@ -136,33 +123,14 @@ class StructuredDecider:
                 for q in questions
             ],
         }
-        narrate = (self.name.startswith("structured:ark:") and len(questions) == 1
-                   and questions[0].name == "step_done" and questions[0].kind == "predicate")
-        prompt = _PROMPT
-        if narrate:
-            verification = self._verification = object()
-            self.verified_reply = ""
-            prompt += ("\nAlso include a top-level JSON string 'reply'. If the result is visible, "
-                       "answer the user's request with a brief description of what actually changed, "
-                       "including the precise visible item when asked. Match the user's language. "
-                       "Never read out secrets. Otherwise set reply to an empty string.")
-        messages = [Message("system", prompt),
-                    Message("user", json.dumps(payload, ensure_ascii=not self.name.startswith("structured:ark:")))]
-        chunks = [
-            chunk
-            async for chunk in self.provider.stream(
-                messages, images=images, max_tokens=max(800, 128 * len(questions))
-            )
-        ]
+        messages = [Message("system", _PROMPT), Message("user", json.dumps(payload))]
+        # Use native JSON output where available, then validate every answer as usual.
+        stream = getattr(self.provider, "stream_json", self.provider.stream)
+        chunks = [chunk async for chunk in stream(messages, images=images, max_tokens=max(800, 128 * len(questions)))]
         raw = "".join(chunks).strip()
         if raw.startswith("```") and raw.endswith("```"):
             raw = raw[3:-3].removeprefix("json").strip()
-        checked = answers(questions, _rows(raw), self.name, start)
-        if narrate and verification is self._verification:
-            reply = json.loads(raw).get("reply")
-            if isinstance(reply, str) and (checked[0].probability or 0) >= 0.8:
-                self.verified_reply = reply.strip()[:300]
-        return checked
+        return answers(questions, _rows(raw), self.name, start)
 
 
 def create(spec_rest, config):

@@ -5,15 +5,20 @@ import SwiftUI
 /// (See, Send, Think, Act, App, Check). 780 x 520.
 struct HistoryView: View {
     @ObservedObject var state: AppState
-    @State var selection: String?
-    @State var query = ""
+    @ViewState var selection: String?
+    @ViewState var query = ""
 
     var filtered: [TaskRecord] {
         Self.filter(state.tasks, matching: query)
     }
 
+    private static func searchTerm(_ query: String) -> String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func filter(_ tasks: [TaskRecord], matching query: String) -> [TaskRecord] {
-        query.isEmpty ? tasks : tasks.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        let term = searchTerm(query)
+        return term.isEmpty ? tasks : tasks.filter { $0.title.localizedCaseInsensitiveContains(term) }
     }
 
     var groups: [(String, [TaskRecord])] {
@@ -45,7 +50,7 @@ struct HistoryView: View {
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(query.isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
             }
         }
         .tint(P.canopy)
@@ -57,16 +62,17 @@ struct HistoryView: View {
 
     func row(_ t: TaskRecord) -> some View {
         HStack(spacing: 8) {
-            StepGlyph(status: t.state == "active" ? .active : t.landed ? .done : .failed)
+            StepGlyph(status: t.historyStatus.glyph)
             VStack(alignment: .leading, spacing: 1) {
                 Text(t.title).font(T.body).lineLimit(1)
                 Text(t.started.formatted(date: .omitted, time: .shortened)).font(T.caption).foregroundStyle(P.ink3)
             }
             Spacer()
-            Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
+            Text(t.duration.map(formatDuration) ?? "—").font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
         }
         .frame(height: 34)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(t.historyStatus.label)
     }
 
     func detail(_ t: TaskRecord) -> some View {
@@ -93,7 +99,7 @@ struct HistoryView: View {
                 HStack(spacing: 8) {
                     Button("Replay in Dry-run") {
                         state.mode = .dryRun
-                        state.ask(t.title)
+                        state.ask(t.title, replay: true)  // never remembered: the title may be model text
                     }.buttonStyle(SecondaryButton())
                     Button("Copy log") {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
@@ -112,7 +118,9 @@ struct HistoryView: View {
         let cal = Calendar.current
         let day = cal.isDateInToday(t.started) ? "Today" : cal.isDateInYesterday(t.started) ? "Yesterday"
             : t.started.formatted(.dateTime.day().month(.abbreviated))
-        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
+        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions"
+        if let duration = t.duration { s += " · \(String(format: "%.1f s", duration))" }
+        if t.state == "interrupted" { s += " · Interrupted" }
         if waited > 0 { s += String(format: ", %.1f s of it waiting for you", waited / 1000) }
         return s
     }

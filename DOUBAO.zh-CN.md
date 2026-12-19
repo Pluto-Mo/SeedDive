@@ -1,5 +1,7 @@
 # SeedDive 安装与使用指南｜用豆包语音控制 Mac
 
+> [0.6.0 · macOS desktop / Windows and Linux CLI preview · source builds](docs/base/README.md) · [MCP](MCP-CLIENTS.md) · [PR inventory](docs/base/upstream.md)
+
 SeedDive 由 [Starixs](https://github.com/starixs) 独立维护，在 [Freefall](https://github.com/walidboulanouar/freefall) 基础上增加火山方舟豆包适配、中文浮窗和按句连续语音。Starixs 原创部分采用[非商业许可](LICENSE)，上游代码保留 [MIT 声明](LICENSES/Freefall-MIT.txt)。详见[许可范围](NOTICE.md)。下文描述本仓库的 macOS 版本。上游是否已收录某项改动，请以相应的 PR 和主线源代码为准。
 
 [图文安装指南](https://starixs.github.io/SeedDive/install/) · [语音分句与中断原理](https://starixs.github.io/SeedDive/how-it-works/) · [四轮中文实测](https://starixs.github.io/SeedDive/demo/) · [English](README.en.md)
@@ -16,9 +18,9 @@ open -g app/build/FixtureApp.app
 make open
 ```
 
-`make app-stable` 会在本机创建一个专用签名钥匙串。它的解锁口令保存在当前用户的 Freefall 应用支持目录。以后请继续使用相同签名构建，避免每次更新后都要重新授权。如果只做一次性临时构建，可以执行 `make app`。
+`make app-stable` 会在本机创建一个专用签名钥匙串。它的解锁口令保存在当前用户的 Freefall 应用支持目录。以后请继续使用相同签名构建，避免每次更新后都要重新授权。如果只做一次性临时构建，可以执行 `make app-adhoc`。
 
-1. 在 Freefall 的 Settings → Models 中选择 **Doubao (Ark)**。默认模型为 `doubao-seed-2-2-turbo-261215`。把密钥存进 Mac 的钥匙串。不要把它写进源码、提交、截图或错误报告。
+1. 在 Freefall 的 Settings → Models 中选择 **Doubao**。请在 Voice 里确认已选择豆包连续语音，并关闭仅本机转写后再使用连续语音。默认模型为 `doubao-seed-2-2-turbo-261215`。把密钥存进 Mac 的钥匙串。不要把它写进源码、提交、截图或错误报告。
 2. 先在 Settings → Privacy 中选单应用共享，选 **FixtureApp**。让它的窗口在当前桌面可见。阅读数据去向提示后再决定是否同意。
 3. 允许屏幕录制。后台和前台操作还需要辅助功能。使用语音时允许麦克风。如果 macOS 要求退出重开，按系统提示执行。仅在系统要求时启用输入监控。
 4. 等浮窗显示共享目标和连接状态。先用文字测试，再测试语音。只共享 FixtureApp 时，豆包看不到浏览器、微信或其他应用的内容。要换目标，点击浮窗上的共享应用名称，在隐私设置里选择目标窗口所属的应用。
@@ -37,7 +39,7 @@ make open
 ## 文字、语音与打断
 
 - 浮窗支持直接输入文字。按住 Control 与空格说一句，松开后转写。用浮窗麦克风按钮可切换连续对话。浮窗的电平条反映本机收到的音量。连接成功后，说话时应看到电平变化。
-- 连续对话在 Mac 上做语音活动检测。停顿约 700 毫秒后，将一段声音与用于本轮的画面、控件和指令上下文送到豆包。长段发言请拆成短句。单句达到 30 秒时会丢弃该段并等待停顿。
+- 连续对话在 Mac 上做语音活动检测。停顿约 700 毫秒后，先单独识别这段声音，再对明确请求获取最新画面和控件上下文。长段发言请拆成短句。单句达到 30 秒时会丢弃该段并等待停顿。
 - 使用的是方舟 Responses 接口。模型生成文字，Mac 的系统语音负责朗读。语音以完整片段提交，无法保证边说边执行或固定响应时间。
 - 正在转写、计划、执行或朗读时，可开口修正。检测到新语音后，上一轮尚未完成的操作会被取消。为减少扬声器回声误触发，可使用耳机。
 - 切换模式或共享目标时会结束旧会话，丢弃未送出的请求并关麦。等新画面就绪后，按需重新开麦。应用会对发送、支付等高风险操作要求确认，请逐条核对。

@@ -17,18 +17,9 @@ import Testing
         session.userInput(.interrupt)
         #expect(session.connection.sentEvents == 1)
         session.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Paused"]))
-        #expect(session.pausedByInput)
         session.handle(Envelope(type: EventType.labelUpdated, ts: 1, data: ["label": "Thinking"]))
-        #expect(!session.pausedByInput)
         session.userInput(.interrupt)
         #expect(session.connection.sentEvents == 2)
-    }
-
-    @MainActor @Test func anExplicitStopIsNotReportedAsATakeover() {
-        let s = ClientSession(config: SessionConfig())
-        s.userStop()
-        s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Paused"]))
-        #expect(!s.pausedByInput)
     }
 
     @MainActor @Test func takeoverUsesTheExistingInputThresholdAndStopsLateCommands() {

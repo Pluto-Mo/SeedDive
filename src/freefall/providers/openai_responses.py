@@ -7,7 +7,8 @@ from dataclasses import asdict
 
 import httpx
 
-from .base import Frame, Message, ProviderError, StreamTiming
+from ._http import _safe_error_text, _sse_lines
+from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
 
 
 def image_part(frame: Frame):
@@ -30,17 +31,13 @@ class OpenAIResponses:
     supports_images = True
     supports_audio_in = False
 
-    def __init__(
-        self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"
-    ):
+    def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"):
         self.model = model
         self.name = f"openai:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
 
-    async def stream(
-        self, messages: list[Message], *, images=(), tools=(), max_tokens=800
-    ):
+    async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         self.timing = StreamTiming()
         body = {
             "model": self.model,
@@ -62,23 +59,46 @@ class OpenAIResponses:
                 json=body,
             ) as response:
                 self.timing.mark_headers()
+                host = httpx.URL(self.base_url).host
                 if not response.is_success:
-                    raise ProviderError(f"OpenAI Responses: HTTP {response.status_code}")
-                async for line in response.aiter_lines():
+                    # The body says why (invalid_api_key, model_not_found,
+                    # rate_limit_exceeded); keys are scrubbed from it.
+                    reason = _safe_error_text(await response.aread(), limit=200)
+                    raise ProviderError(
+                        f"HTTP {response.status_code} from {host}" + (f": {reason}" if reason else ""),
+                        status=response.status_code,
+                        retry_after=parse_retry_after(response.headers.get("retry-after")),
+                    )
+                # SSE is UTF-8 with one optional leading BOM, even when it spans chunks.
+                response.encoding = "utf-8-sig"
+                saw_event = False
+                async for line in _sse_lines(response):
                     if not line.startswith("data:"):
                         continue
                     data = line[5:].strip()
+                    if not data:
+                        # A `data:` line with no value is a keep-alive, not a
+                        # broken reply: providers/_http.py skips it the same way.
+                        continue
                     if data == "[DONE]":
                         self.timing.mark_done()
                         return
-                    event = json.loads(data)
-                    kind = event["type"]
+                    try:
+                        event = json.loads(data)
+                    except json.JSONDecodeError:
+                        raise ProviderError(f"{host} sent a reply that is not valid JSON") from None
+                    saw_event = True
+                    kind = event.get("type") if isinstance(event, dict) else None
                     if kind == "response.output_text.delta":
+                        delta = event.get("delta")
+                        if not isinstance(delta, str):
+                            raise ProviderError(f"{host} sent a text delta with no text")
                         self.timing.mark_token()
-                        yield event["delta"]
+                        yield delta
                     elif kind == "response.completed":
                         self.timing.mark_done()
-                        usage = event["response"].get("usage") or {}
+                        done = event.get("response")
+                        usage = (done.get("usage") or {}) if isinstance(done, dict) else {}
                         self.timing.input_tokens = usage.get("input_tokens")
                         self.timing.output_tokens = usage.get("output_tokens")
                         return
@@ -88,8 +108,23 @@ class OpenAIResponses:
                         "response.incomplete",
                         "response.refusal.done",
                     ):
-                        raise ProviderError(f"OpenAI Responses: {kind}")
+                        raise ProviderError(f"OpenAI Responses: {kind}" + _event_reason(event))
+                if not saw_event:
+                    kind = response.headers.get("content-type", "").split(";")[0] or "no content type"
+                    raise ProviderError(f"{host} sent no stream events (reply type {kind})")
                 raise ProviderError("Responses stream ended prematurely")
+
+
+def _event_reason(event: dict) -> str:
+    """ ": <code>: <message>" of an error event, scrubbed, or ""."""
+    err = event.get("error")
+    if not isinstance(err, dict):
+        response = event.get("response")
+        err = response.get("error") or response.get("incomplete_details") if isinstance(response, dict) else None
+    if not isinstance(err, dict):
+        return ""
+    text = _safe_error_text(json.dumps({"error": err}).encode(), limit=200)
+    return f": {text}" if text else ""
 
 
 def create(model, config):

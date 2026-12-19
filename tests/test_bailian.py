@@ -1,4 +1,5 @@
 """Offline request/response checks for Beijing Model Studio and Qianwen AI."""
+
 import asyncio
 import base64
 import json
@@ -24,10 +25,27 @@ def test_workspace_host(workspace):
     assert bailian_host(workspace) == f"{workspace}.cn-beijing.maas.aliyuncs.com"
 
 
-@pytest.mark.parametrize("workspace", [
-    "", "a-", "-a", "A", "a_b", "ws.dev", "ws/xx", "ws@host", "ws:443",
-    " x", "foo\n", "a" * 64, "中文", "https://host", None, 1,
-])
+@pytest.mark.parametrize(
+    "workspace",
+    [
+        "",
+        "a-",
+        "-a",
+        "A",
+        "a_b",
+        "ws.dev",
+        "ws/xx",
+        "ws@host",
+        "ws:443",
+        " x",
+        "foo\n",
+        "a" * 64,
+        "中文",
+        "https://host",
+        None,
+        1,
+    ],
+)
 def test_invalid_workspace_rejected(workspace):
     with pytest.raises(ValueError, match="FREEFALL_BAILIAN_WORKSPACE"):
         bailian_host(workspace)
@@ -40,6 +58,7 @@ def test_workspace_env_and_untrusted_config(monkeypatch, tmp_path):
     monkeypatch.delenv("FREEFALL_BAILIAN_PLATFORM", raising=False)
     (tmp_path / "freefall.toml").write_text('bailian_workspace = "unexpected"\nbailian_platform = "qianwen"\n')
     from freefall import config
+
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     assert load_config().bailian_workspace == ""
     assert load_config().bailian_platform == "beijing"
@@ -95,7 +114,7 @@ def test_vision_stream_uses_beijing_and_command_text(mock):
     provider = get_provider(VISION, cfg)
     assert coordinate_space(provider) == NORM1000
     assert asyncio.run(read(provider)) == "move 150 250\n"
-    request, = requests
+    (request,) = requests
     body = json.loads(request.content)
     assert body["model"] == "qwen3-vl-plus" and body["enable_thinking"] is False
     assert body["stream"] and body["stream_options"]["include_usage"]
@@ -111,7 +130,7 @@ def test_structured_decision_with_screenshot(mock):
     cfg, requests = mock(sse('{"answers":[{"name":"check","type":"predicate","probability":0.93}]}'))
     decider = get_decider(f"structured:{VISION}", cfg)
     question = Question(name="check", kind="predicate", instructions="输入框中有年报吗？")
-    answer, = asyncio.run(decider.decide([question], images=[FRAME]))
+    (answer,) = asyncio.run(decider.decide([question], images=[FRAME]))
     assert answer.probability == 0.93
     body = json.loads(requests[0].content)
     assert body["response_format"] == {"type": "json_object"}
@@ -120,31 +139,39 @@ def test_structured_decision_with_screenshot(mock):
 
 
 def test_asr_uses_inline_wav_and_nonstreaming_chat(mock):
-    cfg, requests = mock(httpx.Response(200, json={
-        "choices": [{"message": {"content": "  输入年报  "}, "finish_reason": "stop"}],
-    }))
+    cfg, requests = mock(
+        httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "  输入年报  "}, "finish_reason": "stop"}],
+            },
+        )
+    )
     speech = stt.make_stt(ASR, cfg)
     pcm = bytes(480)
     assert asyncio.run(speech.transcribe(pcm, 24000)) == "输入年报"
-    request, = requests
+    (request,) = requests
     body = json.loads(request.content)
     assert body["model"] == "qwen3-asr-flash" and body["stream"] is False
-    message, = body["messages"]
+    (message,) = body["messages"]
     assert message["role"] == "user"
-    part, = message["content"]
+    (part,) = message["content"]
     assert part["type"] == "input_audio"
     prefix, data = part["input_audio"]["data"].split(",", 1)
     assert prefix == "data:audio/wav;base64"
     assert base64.b64decode(data) == stt.pcm_to_wav(pcm, 24000)
 
 
-@pytest.mark.parametrize("response", [
-    httpx.Response(401, json={"error": {"message": KEY}}),
-    httpx.Response(200, json={"choices": [{"message": {"content": KEY}, "finish_reason": "length"}]}),
-    httpx.Response(200, json={"choices": []}),
-    httpx.Response(200, text=KEY),
-    httpx.ConnectError(KEY),
-])
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(401, json={"error": {"message": KEY}}),
+        httpx.Response(200, json={"choices": [{"message": {"content": KEY}, "finish_reason": "length"}]}),
+        httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, text=KEY),
+        httpx.ConnectError(KEY),
+    ],
+)
 def test_asr_safely_rejects_incomplete_or_invalid_transcript(mock, response):
     cfg, _ = mock(response)
     with pytest.raises(RuntimeError) as exc:

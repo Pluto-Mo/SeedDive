@@ -10,7 +10,7 @@
 
 本仓库由 [Starixs](https://github.com/starixs) 独立维护，基于 [Freefall](https://github.com/walidboulanouar/freefall) 及 [豆包适配版](https://github.com/jiangjiangshishi123/skydive-doubao-qianwen/tree/55a16b30c84f832e4c9b3e62f25f71a7e5bd09b3) 的公开历史。维护者 [@jiangjiangshishi123](https://github.com/jiangjiangshishi123) 是 Freefall 贡献者和[豆包适配 PR 的提交人](https://github.com/walidboulanouar/freefall/pull/396)。
 
-Freefall 及其贡献者享有的代码继续按 [MIT 许可](LICENSES/Freefall-MIT.txt) 提供。保留原始版权与许可声明，包含未改动的 Rust 客户端。独立发布前的 43 笔提交止于 [55a16b3](https://github.com/starixs/SeedDive/commit/55a16b30c84f832e4c9b3e62f25f71a7e5bd09b3)，已按 MIT 公开。新的许可只适用于许可人享有相应权利的部分，不能撤回历史授权，也不能限制任何人依照原 MIT 许可单独使用既有代码。相同内容仍可依据已取得的有效授权使用。
+Freefall 及其贡献者享有的代码继续按 [MIT 许可](LICENSES/Freefall-MIT.txt) 提供。保留原始版权与许可声明，包括 Rust 客户端继承的部分。开放提案所用的精确代码版本、贡献者和链接见[整合记录](docs/base/upstream.md)。独立发布前的 43 笔提交止于 [55a16b3](https://github.com/starixs/SeedDive/commit/55a16b30c84f832e4c9b3e62f25f71a7e5bd09b3)，已按 MIT 公开。新的许可只适用于许可人享有相应权利的部分，不能撤回历史授权，也不能限制任何人依照原 MIT 许可单独使用既有代码。相同内容仍可依据已取得的有效授权使用。
 
 ## License notice
 

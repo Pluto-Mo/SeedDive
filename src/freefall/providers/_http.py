@@ -1,4 +1,5 @@
 """Small shared HTTP helpers for adapters (httpx only, no vendor SDKs)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -11,10 +12,27 @@ from urllib.request import getproxies
 import httpx
 
 from ..config import _is_loopback
-from ..redact import redact
-from .base import ProviderError, StreamTiming
+from ..redact import redact_provider_text
+from .base import ProviderError, StreamTiming, parse_retry_after
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+# A model server on this computer (Ollama, LM Studio, vLLM...) may need well
+# over a minute before its first token on a modest GPU or the CPU, most of it
+# reading a large screenshot (public #1225). Nothing is billed and nothing
+# leaves the machine, so it gets longer; the task's own time limit
+# (max_seconds) still ends a run that takes too long.
+LOCAL_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
+
+
+def timeout_for(url: str) -> httpx.Timeout:
+    """LOCAL_TIMEOUT for a loopback server, DEFAULT_TIMEOUT for anything else."""
+    try:
+        host = httpx.URL(url).host
+    except Exception:
+        return DEFAULT_TIMEOUT
+    return LOCAL_TIMEOUT if host and _is_loopback(host) else DEFAULT_TIMEOUT
+
+
 USER_AGENT = "freefall/0.1"
 
 
@@ -52,6 +70,7 @@ class _PooledClient:
 
     def __init__(self, base_url: str):
         self.trust_env = not _is_loopback(httpx.URL(base_url).host)
+        self.timeout = timeout_for(base_url)
         self._pool: _Pool | None = None
 
     @asynccontextmanager
@@ -61,7 +80,7 @@ class _PooledClient:
         if old is None or old.route != route or old.http.is_closed:
             try:
                 http = httpx.AsyncClient(
-                    timeout=DEFAULT_TIMEOUT, headers={"user-agent": USER_AGENT}, trust_env=self.trust_env
+                    timeout=self.timeout, headers={"user-agent": USER_AGENT}, trust_env=self.trust_env
                 )
             except (ValueError, httpx.InvalidURL):
                 raise ProviderError("Invalid HTTP client configuration") from None
@@ -140,27 +159,91 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
             text = str(err.get("message") or err.get("type") or err.get("status") or err)
             code = err.get("code") or err.get("status")
             if isinstance(code, (str, int)) and str(code) not in text:
-                text = f"{code}: {text}"
+                # After the message, not before: "invalid_api_key: Incorrect..."
+                # reads to redact() as "api_key: <value>" and loses a word.
+                text = f"{text} ({code})"
         else:
             text = str(err)
     except (ValueError, AttributeError):
         pass
     # Scrub before cutting, so a key is never left half-visible at the limit.
-    return redact(text)[:limit]
+    return redact_provider_text(text)[:limit]
+
+
+async def _sse_lines(resp: httpx.Response) -> AsyncIterator[str]:
+    """Yield SSE lines split only on CR, LF and CRLF.
+
+    ``aiter_lines`` also breaks on NEL, U+2028 and U+2029 (str.splitlines
+    semantics), which sit inside JSON strings in streamed events and silently
+    split an event that never parses again.
+    """
+    # A CR ends its line at once; whether an LF follows only decides if one
+    # more (empty) line starts. Holding the line until that is known would
+    # delay the event past the chunk — hanging a still-open connection that
+    # sends nothing after the blank line.
+    pending_lf = False
+    buffer: list[str] = []
+
+    async for text in resp.aiter_text():
+        start = 0
+        i = 0
+        n = len(text)
+        while i < n:
+            if pending_lf:
+                pending_lf = False
+                if text[i] == "\n":  # the LF half of a CRLF: not a line ending
+                    i += 1
+                    start = i
+                    continue
+            ch = text[i]
+            if ch == "\r":
+                buffer.append(text[start:i])
+                yield "".join(buffer)
+                buffer = []
+                pending_lf = True
+                start = i + 1
+            elif ch == "\n":
+                buffer.append(text[start:i])
+                yield "".join(buffer)
+                buffer = []
+                start = i + 1
+            i += 1
+        if start < n:
+            buffer.append(text[start:])
+
+    if buffer:
+        yield "".join(buffer)
 
 
 async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     """Mark event boundaries with None, including a missing final blank line."""
-    async for line in resp.aiter_lines():
+    saw_data = False
+    async for line in _sse_lines(resp):
         if not line:
             yield None
         elif line.startswith("data:"):
             data = line[5:].strip()
+            if not data:
+                continue
+            saw_data = True
             if data == "[DONE]":
                 break
-            if data:
-                yield data
+            yield data
+    if not saw_data:
+        kind = resp.headers.get("content-type", "").split(";")[0] or "no content type"
+        raise ProviderError(f"{resp.url.host} sent no stream events (reply type {kind})")
     yield None
+
+
+def model_not_found_hint(model_spec: str) -> str:
+    """After a 404: which model Freefall asked for, and where that name is
+    set (public #1276: a config model that was not the one used)."""
+    vendor = model_spec.partition(":")[0]
+    return (
+        f' Freefall asked this server for the model "{model_spec}", from the `provider` setting.'
+        " Pick a model the server has: in the app, Settings > Models; in ~/.config/freefall/config.toml,"
+        f' provider = "{vendor}:<model name>".'
+    )
 
 
 async def sse_json(
@@ -170,15 +253,24 @@ async def sse_json(
     payload: dict[str, Any],
     timing: StreamTiming | None = None,
     base_url: str = "",
+    model_spec: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
-    """POST `payload` and yield each SSE `data:` JSON object as it arrives."""
+    """POST `payload` and yield each SSE `data:` JSON object as it arrives.
+    `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
     c = client(base_url or _origin(url))
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
         if timing:
             timing.mark_headers()
         if resp.status_code >= 400:
             body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            text = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}"
+            if resp.status_code == 404 and model_spec:
+                text += model_not_found_hint(model_spec)
+            raise ProviderError(
+                text,
+                status=resp.status_code,
+                retry_after=parse_retry_after(resp.headers.get("retry-after")),
+            )
         pending: list[str] = []
         async for data in _sse_data(resp):
             if data is None:
@@ -207,7 +299,11 @@ async def post_json(
     url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
 ) -> dict[str, Any]:
     c = client(base_url or _origin(url))
-    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
+    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or timeout_for(url))
     if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
+        raise ProviderError(
+            f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}",
+            status=resp.status_code,
+            retry_after=parse_retry_after(resp.headers.get("retry-after")),
+        )
     return resp.json()

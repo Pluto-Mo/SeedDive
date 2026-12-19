@@ -5,8 +5,10 @@
   5K display costs about the same as a 1280 px one.
 - mss: portable fallback (CGWindowListCreateImage on macOS). Scales on CPU.
 """
+
 from __future__ import annotations
 
+from contextlib import nullcontext
 import sys
 import threading
 import time
@@ -19,6 +21,17 @@ from .gate import downscale, fit_size
 
 class CaptureError(RuntimeError):
     pass
+
+
+def _autorelease_pool():
+    """Return an Objective-C autorelease pool on macOS, or a no-op elsewhere."""
+    if sys.platform != "darwin":
+        return nullcontext()
+    try:
+        import objc
+    except ImportError:
+        return nullcontext()
+    return objc.autorelease_pool()
 
 
 def _cgimage_to_pil(cgimage) -> Image.Image:
@@ -63,8 +76,10 @@ class SCKBackend:
         import ScreenCaptureKit as SCK
 
         content, error = _wait(
-            lambda h: SCK.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
-                False, True, h
+            lambda h: (
+                SCK.SCShareableContent.getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler_(
+                    False, True, h
+                )
             )
         )
         if content is None:
@@ -90,21 +105,24 @@ class SCKBackend:
         return self._filter
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
-        import ScreenCaptureKit as SCK
+        with _autorelease_pool():
+            import ScreenCaptureKit as SCK
 
-        filt = self._get_filter(display)
-        w, h = fit_size(int(display.width_pt * display.scale), int(display.height_pt * display.scale), max_edge)
-        cfg = SCK.SCStreamConfiguration.alloc().init()
-        cfg.setWidth_(w)
-        cfg.setHeight_(h)
-        cfg.setShowsCursor_(self.shows_cursor)
-        cfg.setScalesToFit_(True)
-        image, error = _wait(
-            lambda hnd: SCK.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(filt, cfg, hnd)
-        )
-        if image is None:
-            raise CaptureError(f"capture failed: {error}")
-        return _cgimage_to_pil(image)
+            filt = self._get_filter(display)
+            w, h = fit_size(int(display.width_pt * display.scale), int(display.height_pt * display.scale), max_edge)
+            cfg = SCK.SCStreamConfiguration.alloc().init()
+            cfg.setWidth_(w)
+            cfg.setHeight_(h)
+            cfg.setShowsCursor_(self.shows_cursor)
+            cfg.setScalesToFit_(True)
+            image, error = _wait(
+                lambda hnd: SCK.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(
+                    filt, cfg, hnd
+                )
+            )
+            if image is None:
+                raise CaptureError(f"capture failed: {error}")
+            return _cgimage_to_pil(image)
 
 
 class MSSBackend:
@@ -126,7 +144,12 @@ class MSSBackend:
         }
         with self._mss() as sct:
             shot = sct.grab(region)
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        # ScreenShot.bgra copies the whole buffer. Pillow can read raw directly
+        # and still give us an independent RGB image.
+        pixels = getattr(shot, "raw", None)
+        if pixels is None:
+            pixels = shot.bgra
+        img = Image.frombytes("RGB", shot.size, pixels, "raw", "BGRX")
         return downscale(img, max_edge)
 
 

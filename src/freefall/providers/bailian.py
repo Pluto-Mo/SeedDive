@@ -1,4 +1,5 @@
 """Qwen3-VL on a Beijing Model Studio workspace or the Qianwen AI platform."""
+
 from __future__ import annotations
 
 import re

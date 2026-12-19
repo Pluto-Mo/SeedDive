@@ -1,5 +1,7 @@
 # SeedDive by Starixs
 
+Source 0.6.0 supports macOS, Windows and Linux. Windows and Linux are CLI previews. The 0.5.4 recordings and packages predate this source revision.
+
 > SeedDive 是一款基于 Freefall 的 macOS 中文桌面助手。字节豆包 Seed 看共享应用，听普通话，指引操作或按授权点击和输入。
 > SeedDive is a Mandarin voice and screen agent for macOS. It uses ByteDance Doubao Seed through Volcengine Ark for computer use. Starixs maintains it independently of Freefall.
 
@@ -14,7 +16,7 @@
 
 ## Setup and use
 
-- [Mac 安装与火山方舟设置](https://starixs.github.io/SeedDive/install/): 选择 Doubao (Ark)，在同意共享前选择 FixtureApp，先用指导模式测试。新安装可能默认共享全屏。
+- [Mac 安装与火山方舟设置](https://starixs.github.io/SeedDive/install/): 选择 Doubao，在同意共享前选择 FixtureApp，先用指导模式测试。新安装可能默认共享全屏。
 - [Install on macOS](https://starixs.github.io/SeedDive/en/install/): use an authorized Beijing-region Ark API key for doubao-seed-2-2-turbo-261215. Usage can incur charges. This profile needs no OpenAI API key or ChatGPT subscription.
 - [工作原理](https://starixs.github.io/SeedDive/how-it-works/): 指导、预演、后台、前台。连续语音在 Mac 上按停顿分句。单独说「请停一下」取消本轮，点浮窗停止按钮关麦。
 - [How it works](https://starixs.github.io/SeedDive/en/how-it-works/): Guide, Dry run, Background and Drive. Local voice detection splits audio into utterances for the Ark Responses API. macOS performs actions and speaks replies.
