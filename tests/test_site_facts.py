@@ -30,7 +30,15 @@ def test_bilingual_guides_identify_the_source_product_and_document_the_profile()
 
 
 def test_published_source_links_resolve():
-    for file in ("README.md", "README.en.md", "DOUBAO.zh-CN.md", "docs/base/README.md", "docs/README.md"):
+    for file in (
+        "README.md",
+        "README.en.md",
+        "DOUBAO.zh-CN.md",
+        "MCP-CLIENTS.md",
+        "docs/base/README.md",
+        "docs/README.md",
+        "docs/design/implementation.md",
+    ):
         for target in re.findall(r"\]\(([^ )]+)\)", read(file)):
             path = target.split("#", 1)[0]
             if path and "://" not in path and not path.startswith("mailto:"):

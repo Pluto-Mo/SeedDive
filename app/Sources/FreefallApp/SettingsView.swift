@@ -58,6 +58,7 @@ struct SettingsView: View {
     @ViewState var launchAtLogin = false
     @ViewState var launchNote: String?
     @ViewState var memoryContents = MemoryStore.Contents()
+    @ViewState var pendingLanguage: SeedLanguage.Choice?
     @ViewState var hover: Pane?
     @ViewState var apps: [String] = []
     var selected: Pane { state.settingsPane ?? .general }
@@ -164,6 +165,16 @@ struct SettingsView: View {
                 Text(tr("快速", "Fast")).font(T.caption).foregroundStyle(P.ink3)
             }
             PreferenceHint(tr("稳妥模式会在每一步后等待画面稳定。", "Careful waits for each screen change to settle."))
+        }
+        PreferenceGroup(tr("界面语言", "Interface language"), icon: "globe") {
+            let choice = Binding<SeedLanguage.Choice>(
+                get: { pendingLanguage ?? SeedLanguage.preference(in: state.defaults) },
+                set: { pendingLanguage = $0; SeedLanguage.set($0, in: state.defaults) }
+            )
+            SetupSegments(label: tr("界面语言", "Interface language"),
+                          options: SeedLanguage.Choice.allCases.map { ($0, $0.title) }, selection: choice)
+            PreferenceHint(tr("下次打开 SeedDive 时生效。不会更改语音识别语言或模型设置。",
+                              "Applies at next launch. Your spoken language and model settings stay as they are."))
         }
         PreferenceGroup(tr("桌面指示器", "Desktop pointer"), icon: "scope") {
             Toggle(tr("显示 SeedDive 指针", "Show the SeedDive pointer"), isOn: $state.showBuddy)
@@ -312,6 +323,7 @@ struct SettingsView: View {
                 }
             }
             if keyDraft.saveFailed { PreferenceHint(tr("保存失败，请重试。", "Could not save the key. Try again."), color: P.danger) }
+            if keyAccount == Doubao.key { ArkKeyHelp() }
             PreferenceHint(tr("更换模型或密钥会重启本机服务。密钥不写入项目文件，外接服务不会从本应用取得密钥。",
                               "Changing the model or key restarts the local service. Keys stay out of project files and are never sent to an external service process."))
         }

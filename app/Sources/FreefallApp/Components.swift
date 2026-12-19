@@ -291,3 +291,19 @@ func formatDuration(_ s: Double) -> String {
     if s < 3600 { return String(format: "%.0f min", s / 60) }
     return String(format: "%.1f h", s / 3600)
 }
+
+/// A fixed public console link. Never attach a key, prompt or target name.
+struct ArkKeyHelp: View {
+    static let destination = URL(string: "https://ark.volcengine.com/region:cn-beijing/apiKey")!
+    var body: some View {
+        Link(destination: Self.destination) {
+            HStack(spacing: 4) {
+                Text(tr("管理方舟密钥", "Manage Ark keys"))
+                Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+            }
+        }
+        .buttonStyle(SeedActionLink()).fixedSize()
+        .obControl(tr("管理方舟密钥", "Manage Ark keys"),
+                   hint: tr("在浏览器中打开火山方舟北京地域的密钥管理页。", "Open Ark API key management for Beijing in your browser."))
+    }
+}

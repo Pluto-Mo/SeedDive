@@ -111,6 +111,10 @@ let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
     state.keyIsSaved = { $0 == "ARK_API_KEY" }
     let entries = await spoken(.agent, state)
     #expect(entries.contains { $0.control && $0.label == tr("模型服务商，豆包", "Provider: Doubao") })
+    #expect(entries.contains { $0.control && $0.label == tr("管理方舟密钥", "Manage Ark keys") })
+    #expect(ArkKeyHelp.destination.scheme == "https")
+    #expect(ArkKeyHelp.destination.host == "ark.volcengine.com")
+    #expect(ArkKeyHelp.destination.query == nil)
     #expect(state.recipients(includeLive: false) == ["Volcengine Ark (Doubao)"])
 }
 

@@ -294,8 +294,16 @@ extension OnboardingView {
                 Label(tr("未能写入钥匙串，请重试。", "Could not save to Keychain. Try again."), systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(SetupTheme.ink)
             }
-            Text(tr("\(state.usesArk ? "请在火山方舟北京地域创建密钥。" : "")密钥将保存在本机钥匙串。", "Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain."))
-                .font(.callout).foregroundStyle(SetupTheme.ink2)
+            if state.usesArk {
+                HStack(spacing: 10) {
+                    ArkKeyHelp()
+                    Text(tr("使用北京地域的密钥，保存到本机钥匙串。", "Use a Beijing key. Saved in this Mac’s Keychain."))
+                        .font(T.callout).foregroundStyle(SetupTheme.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(tr("密钥将保存在本机钥匙串。", "Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain."))
+                    .font(.callout).foregroundStyle(SetupTheme.ink2)
+            }
         }
     }
 
