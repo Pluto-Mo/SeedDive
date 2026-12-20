@@ -78,16 +78,7 @@ extension SettingsView {
 
     @ViewBuilder var privacy: some View {
         PreferenceGroup(tr("共享范围", "Sharing scope"), icon: "rectangle.on.rectangle") {
-            SetupSegments(label: tr("共享范围","Share"), options: [(CaptureMode.screen, tr("整个屏幕","Whole screen")),
-                                                          (.app, tr("仅一个应用","One app"))], selection: $state.captureMode)
-            if state.captureMode == .app {
-                PreferenceRow(tr("共享应用", "App to share")) {
-                    Picker(tr("共享应用", "App to share"), selection: $state.privateApp) {
-                        Text(tr("选择应用", "Choose an app")).tag("")
-                        ForEach(apps, id: \.self) { Text($0).tag($0) }
-                    }.seedPicker(tr("共享应用", "Shared app"), value: state.privateApp.isEmpty ? tr("选择应用", "Pick an app") : state.privateApp).frame(width: 241)
-                }
-            }
+            SharingControls(state: state, apps: apps)
             Label(state.sendingText, systemImage: state.captureMode == .app ? "lock" : "display")
                 .font(T.label).foregroundStyle(P.accent)
             PreferenceHint(state.disclosureText)

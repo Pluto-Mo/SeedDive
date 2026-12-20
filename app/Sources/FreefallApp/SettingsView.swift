@@ -9,37 +9,47 @@ struct SettingsView: View {
         case general = "General", voice = "Voice", models = "Models", safety = "Safety"
         case shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
+        static let sections: [Pane] = [.general, .models, .privacy, .about]
+
+        var section: Pane {
+            switch self {
+            case .shortcuts: .general
+            case .voice: .models
+            case .safety: .privacy
+            default: self
+            }
+        }
+
+        var destinations: [Pane] {
+            [section] + Self.allCases.filter { $0 != section && $0.section == section }
+        }
+
+        var tabTitle: String {
+            switch self {
+            case .general: tr("通用", "General")
+            case .shortcuts: tr("快捷键", "Shortcuts")
+            case .models: tr("模型与服务", "Models")
+            case .voice: tr("语音", "Voice")
+            case .privacy: tr("隐私与共享", "Privacy")
+            case .safety: tr("安全", "Safety")
+            case .about: tr("高级与关于", "Advanced & About")
+            }
+        }
+
         var title: String {
             switch self {
-            case .general: return tr("通用", rawValue)
-            case .models: return tr("模型与服务", rawValue)
-            case .voice: return tr("语音", rawValue)
-            case .safety: return tr("安全", rawValue)
-            case .shortcuts: return tr("快捷键", rawValue)
-            case .privacy: return tr("隐私与共享", rawValue)
-            case .about: return tr("关于", rawValue)
+            case .general, .shortcuts: tr("通用与快捷键", "General & Shortcuts")
+            case .models, .voice: tr("模型与语音", "Models & Voice")
+            case .privacy, .safety: tr("隐私与安全", "Privacy & Safety")
+            case .about: tr("高级与关于", "Advanced & About")
             }
         }
         var icon: String {
             switch self {
-            case .general: return "slider.horizontal.3"
-            case .models: return "square.stack.3d.up"
-            case .voice: return "waveform"
-            case .safety: return "shield.lefthalf.filled"
-            case .shortcuts: return "command"
-            case .privacy: return "lock"
-            case .about: return "info.circle"
-            }
-        }
-        var note: String {
-            switch self {
-            case .general: return tr("调整桌面助手的工作方式。", "Choose how SeedDive works on your desktop.")
-            case .models: return tr("配置规划模型、密钥和本机服务。", "Manage models, credentials and the local service.")
-            case .voice: return tr("选择收音设备、转写方式和朗读声音。", "Set up audio input, transcription and spoken replies.")
-            case .safety: return tr("决定哪些操作需要你确认，以及如何接管。", "Choose when to confirm and how to take over.")
-            case .shortcuts: return tr("在任何应用中说话、发出指令或停止。", "Talk, open the command box or stop from any app.")
-            case .privacy: return tr("管理共享对象、系统授权和本机记忆。", "Review what is shared, stored and allowed.")
-            case .about: return tr("版本信息、许可与故障诊断。", "Version, licenses and troubleshooting.")
+            case .general, .shortcuts: "slider.horizontal.3"
+            case .models, .voice: "waveform"
+            case .privacy, .safety: "lock"
+            case .about: "info.circle"
             }
         }
     }
@@ -65,44 +75,54 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 195)
+            sidebar.frame(width: 212)
             Rectangle().fill(P.hairline).frame(width: 1)
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(selected.title).font(.system(size: 24, weight: .semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(selected.note).font(T.callout).foregroundStyle(P.ink2)
-                    }
+                    Text(selected.title).font(.system(size: 20, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if selected == .safety || selected == .shortcuts {
-                        HStack(spacing: 6) {
+                    if selected.section == .privacy || selected.section == .general {
+                        HStack(spacing: 4) {
                             SeedKeycap(text: "Esc"); SeedKeycap(text: "Esc")
                             Text(tr("停止", "Stop")).font(T.label).foregroundStyle(P.danger)
                         }
                     }
-                }.padding(.top, 32).padding(.bottom, 20).padding(.horizontal, 26)
+                }.frame(height: 56).padding(.top, 16).padding(.horizontal, 28)
+                Rectangle().fill(P.hairline).frame(height: 1)
+                // Mount only the requested pane. Voice and model controls read device and key state.
+                if selected.destinations.count > 1 {
+                    SetupSegments(label: selected.title,
+                                  options: selected.destinations.map { ($0, $0.tabTitle) },
+                                  selection: Binding(get: { selected }, set: { state.settingsPane = $0 }))
+                        .padding(.horizontal, 26).padding(.top, 14)
+                }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 15) {
+                    VStack(alignment: .leading, spacing: 24) {
                         switch selected {
-                        case .general: general
+                        case .general:
+                            overview
+                            general
                         case .models: models
                         case .safety: safetySection
                         case .privacy: privacy
                         case .shortcuts: shortcuts
                         case .voice: voice
-                        case .about: about
+                        case .about:
+                            about
+                            brainSection
+                            setup
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 26).padding(.bottom, 26)
+                    .padding(.horizontal, 26).padding(.vertical, 22)
                 }
                 .id(selected)
                 .scrollBounceBehavior(.basedOnSize)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: 862, height: 622)
-        .font(T.body).foregroundStyle(P.ink).background(P.surfaceSunken)
+        .font(T.body).foregroundStyle(P.ink).background(P.surface)
         .tint(P.brand).buttonStyle(SeedSecondaryButton()).toggleStyle(SeedSwitch())
         .ignoresSafeArea()
         .onAppear { syncKeyAccount() }
@@ -110,21 +130,24 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SeedWordmark(size: 19).padding(.top, 42).padding(.leading, 9).padding(.bottom, 18)
-            ForEach([Pane.general, .models, .voice, .safety, .shortcuts, .privacy, .about], id: \.self) { item in
-                if item == .about { Rectangle().fill(P.hairline).frame(height: 1).padding(.vertical, 8) }
-                let current = item == selected
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                SeedMark(size: 21)
+                Text(tr("设置", "Settings")).font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            }
+                .padding(.top, 36).padding(.leading, 12).padding(.bottom, 12)
+            ForEach(Pane.sections) { item in
+                let current = item == selected.section
                 Button { state.settingsPane = item } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         Image(systemName: item.icon).font(.system(size: 14, weight: .medium)).frame(width: 18)
-                        Text(item.title).font(.system(size: 13.5, weight: current ? .semibold : .regular))
-                        Spacer()
-                        if current { Circle().fill(P.accent).frame(width: 5, height: 5) }
+                        Text(item.title).font(.system(size: 13, weight: current ? .semibold : .regular))
+                            .lineLimit(1).minimumScaleFactor(0.92)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.horizontal, 13).frame(height: 38)
+                    .padding(.horizontal, 10).frame(height: 36)
                     .foregroundStyle(current ? P.accent : P.ink2)
-                    .background(current ? P.tint : hover == item ? P.quiet : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    .background(current ? P.tint : hover == item ? P.quiet : .clear, in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).accessibilityLabel(item.title)
@@ -133,12 +156,11 @@ struct SettingsView: View {
             }
             Spacer()
             VStack(alignment: .leading, spacing: 7) {
-                Text(state.usesArk ? tr("豆包 Seed", "Doubao Seed") : state.provider == "Local" ? tr("本地模型", "Local") : state.provider)
-                    .font(T.headline).lineLimit(1)
+                Text(tr("桌面服务", "Desktop service")).font(T.label).foregroundStyle(P.ink2)
                 statusDot
             }
             .padding(.horizontal, 12).padding(.bottom, 24)
-        }.padding(.horizontal, 13).frame(maxWidth: .infinity, maxHeight: .infinity).background(P.surface)
+        }.padding(.horizontal, 12).frame(maxWidth: .infinity, maxHeight: .infinity).background(P.surfaceSunken)
     }
 
     var statusDot: some View {
@@ -151,6 +173,35 @@ struct SettingsView: View {
             }
         }()
         return StatusTag(text: status.0, color: status.1)
+    }
+
+    private func destination(_ title: String, _ detail: String, _ pane: Pane, dot: Color? = nil) -> some View {
+        Button { state.settingsPane = pane } label: {
+            HStack(spacing: 12) {
+                Text(title).font(T.headline).fixedSize()
+                Spacer(minLength: 0)
+                if let dot {
+                    Circle().fill(dot).frame(width: 7, height: 7).accessibilityHidden(true)
+                }
+                Text(detail).font(T.body).foregroundStyle(P.ink2).multilineTextAlignment(.trailing)
+                    .lineLimit(2).truncationMode(.middle)
+                Image(systemName: "chevron.right").font(T.caption).foregroundStyle(P.ink3)
+            }
+            .frame(minHeight: 38).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var overview: some View {
+        let model = state.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(spacing: 3) {
+            destination(tr("当前模型", "Current model"), model.isEmpty ? state.provider : model, .models)
+            destination(tr("共享范围", "Sharing scope"), state.sharingScope, .privacy,
+                        dot: state.needsTarget ? P.hold : nil)
+            destination(tr("系统权限", "Permissions"), tr("查看授权", "Review permissions"), .privacy)
+            destination(tr("打开指令框", "Open the command box"),
+                        state.workingOpenShortcut?.display ?? tr("设置快捷键", "Set shortcut"), .shortcuts,
+                        dot: state.openShortcutNote == nil ? nil : P.hold)
+        }
     }
 
     @ViewBuilder var general: some View {
@@ -194,8 +245,9 @@ struct SettingsView: View {
                              $state.drawingsVisible)
         }
         startupSection
-        safetySection
-        brainSection
+    }
+
+    var setup: some View {
         PreferenceGroup(tr("首次设置", "Setup"), icon: "rectangle.on.rectangle") {
             PreferenceRow(tr("设置向导", "Onboarding")) {
                 Button(tr("重新打开", "Run again")) { state.runOnboarding() }
@@ -250,11 +302,6 @@ struct SettingsView: View {
                              tr("仅向本应用启动的本机服务提供选定的密钥。自行启动的服务需单独配置。",
                                 "Only the local service started by this app receives the selected keys. Other services need their own credentials."),
                              $state.autoStartBrain)
-            if selected == .general {
-                PreferenceRow(tr("模型与密钥", "Model and API keys")) {
-                    Button(tr("打开模型设置", "Model settings")) { state.settingsPane = .models }
-                }
-            }
         }
     }
 
@@ -338,7 +385,6 @@ struct SettingsView: View {
                               "Changing the model or key restarts the local service. Keys stay out of project files and are never sent to an external service process."))
         }
         PreferenceGroup(tr("订阅账号", "Account"), icon: "person.crop.circle") { ChatGPTPlanRow(state: state) }
-        brainSection
     }
 }
 
@@ -352,16 +398,16 @@ struct PreferenceGroup<Content: View>: View {
         self.content = content()
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 14, weight: .medium)).foregroundStyle(P.accent)
                     .frame(width: 21).accessibilityHidden(true)
                 SeedFormCaption(title)
             }.accessibilityElement(children: .combine)
-            Rectangle().fill(P.hairline).frame(height: 0.8).accessibilityHidden(true)
+            Rectangle().fill(P.hairline).frame(height: 1).accessibilityHidden(true)
             content
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(18).seedSurface()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -5,6 +5,15 @@ import SwiftUI
 private typealias Ink = Theme.Palette
 private typealias TypeScale = Theme.Typography
 
+extension View {
+    /// Desktop overlays must stay opaque over arbitrary window content.
+    func overlaySurface<S: Shape>(_ shape: S) -> some View {
+        background(Ink.surface, in: shape)
+            .overlay(shape.stroke(Theme.Accessibility.increaseContrast ? Ink.ink2 : Ink.hairlineStrong,
+                                  lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
 /// A pointed flag and a detached beacon rather than a replacement mouse cursor.
 /// The (3, 3) tip is the protocol hotspot, including in reduced-motion mode.
 private struct PointerTip: Shape {
@@ -31,8 +40,8 @@ struct PointerMedallion: View {
         }
         .foregroundStyle(.white)
         .frame(width: 18, height: 18)
-        .background(Theme.Gradient.body(for: state), in: Circle())
-        .overlay(Circle().stroke(.white, lineWidth: 1.55))
+        .background(Ink.brand, in: Circle())
+        .overlay(Circle().stroke(.white, lineWidth: Theme.Accessibility.increaseContrast ? 2 : 1.5))
     }
 }
 
@@ -64,28 +73,21 @@ public struct GuidePointer: View {
 
     public var body: some View {
         let reduce = Theme.Motion.reduce
-        let stroke = Theme.Accessibility.increaseContrast
+        let pulse = state == .listening ? min(1, max(0, micLevel)) * 0.16 : breath * 0.028
         ZStack {
-            if state == .listening {
-                let scale = reduce ? 1 : 1 + max(0, min(micLevel, 1)) * 0.6
-                Circle().fill(Ink.success.opacity(0.18)).frame(width: 25, height: 25)
-                    .scaleEffect(scale).position(x: 16, y: 16)
-            }
             if let burst, !reduce, burst >= 0 && burst < 0.42 {
-                SeedOrbit().stroke(Ink.success, lineWidth: 1.6)
-                    .frame(width: 25, height: 25).rotationEffect(.degrees(170 * burst))
-                    .scaleEffect(1 + burst * 2).opacity(1 - burst/0.42).position(x: 16, y: 16)
+                Circle().stroke(Ink.brand, lineWidth: 1.5)
+                    .frame(width: 20, height: 20)
+                    .scaleEffect(1 + burst * 1.5).opacity(1 - burst / 0.42).position(x: 16, y: 16)
             }
-            PointerTip().fill(Theme.Gradient.body(for: state))
-                .overlay(PointerTip().stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round)))
+            PointerTip().fill(Ink.brand)
+                .overlay(PointerTip().stroke(Color.white, style: StrokeStyle(lineWidth: Theme.Accessibility.increaseContrast ? 2 : 1.5, lineJoin: .round)))
             PointerMedallion(state: state, time: time)
-                .scaleEffect(reduce ? 1 : 1 + breath * 0.028)
+                .scaleEffect(reduce ? 1 : 1 + pulse)
                 .position(x: 16, y: 16)
         }
         .frame(width: 28, height: 28)
-        .compositingGroup()
-        .shadow(color: Ink.midnight.opacity(stroke ? 0.75 : 0.38), radius: stroke ? 1 : 2, y: 1)
-        .animation(Theme.Motion.snappy, value: state)
+        .animation(reduce ? nil : .easeOut(duration: 0.12), value: state)
         .accessibilityHidden(true)
     }
 }
@@ -108,27 +110,26 @@ public struct ActivityBadge: View {
     }
 
     public var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Group {
                 if state == .thinking { PulseTrace(time: time) }
                 else { Image(systemName: state.symbol).font(.system(size: 11, weight: .bold)) }
             }
-            .frame(width: 18, height: 18).foregroundStyle(state.dot)
-            .background(state.dot.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+            .frame(width: 16, height: 16).foregroundStyle(Ink.accent)
             Text(title).font(TypeScale.label).lineLimit(2).help(title).foregroundStyle(Ink.ink)
                 .frame(maxWidth: 300, alignment: .leading)
             Rectangle().fill(Ink.hairline).frame(width: 1, height: 14)
             Button(action: onStop) {
                 Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Ink.danger).frame(width: 28, height: 28)
+                    .foregroundStyle(Ink.ink).frame(width: 28, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(tr("停止任务", "Stop task"))
             .accessibilityLabel(tr("停止任务", "Stop task"))
         }
-        .padding(.leading, 8).padding(.trailing, 1).padding(.vertical, 3)
-        .layeredPanel(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
+        .overlaySurface(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("SeedDive, \(title)")
@@ -159,35 +160,45 @@ public struct DecisionBar: View {
 
     public var body: some View {
         let seconds = max(0, Int(remaining.rounded(.up)))
-        let note = hovering ? tr("已暂停倒计时", "Timer paused")
-            : tr("\(seconds) 秒后自动拒绝", "Declines in \(seconds) s")
-        HStack(spacing: 10) {
-            ZStack {
-                Circle().fill(Ink.warning)
-                Circle().trim(from: 0, to: total > 0 ? min(1, max(0, remaining / total)) : 0)
-                    .stroke(Ink.hold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: hovering ? "pause.fill" : "hand.raised.fill")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.hold)
-            }.frame(width: 29, height: 29)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(summary).font(TypeScale.headline).foregroundStyle(Ink.ink).lineLimit(8)
+        let note = hovering ? tr("已暂停，剩余 \(seconds) 秒", "Paused, \(seconds) s left")
+            : tr("\(seconds) 秒后自动拒绝", "Auto-decline in \(seconds) s")
+        let compact = availableWidth < 408
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 12))
+                             : AnyLayout(HStackLayout(spacing: 16))
+        layout {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(summary).font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Ink.ink).lineSpacing(2).lineLimit(8)
                     .fixedSize(horizontal: false, vertical: true).help(summary)
-                Text(note).font(TypeScale.caption.monospacedDigit()).foregroundStyle(Ink.ink2).lineLimit(1).minimumScaleFactor(0.80)
+                HStack(spacing: 4) {
+                    ZStack {
+                        Circle().stroke(Ink.hairlineStrong, lineWidth: 1.5)
+                        Circle().trim(from: 0, to: total > 0 ? min(1, max(0, remaining / total)) : 0)
+                            .stroke(Ink.ink2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        if hovering { Image(systemName: "pause.fill").font(.system(size: 7)) }
+                    }
+                    .frame(width: 12, height: 12)
+                    .accessibilityHidden(true)
+                    Text(note).font(TypeScale.callout.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(Ink.ink2)
             }
-            .frame(maxWidth: min(285, max(72, availableWidth - 263)), alignment: .leading)
-            Button(tr("拒绝", "Cancel"), action: onCancel)
-                .buttonStyle(DecisionButton(color: Ink.ink, filled: false))
-                .keyboardShortcut(.cancelAction)
-            Button(tr("允许本次", "Allow once")) { onApprove(Self.buttonSource()) }
-                .buttonStyle(DecisionButton(color: .white, filled: true))
+            .frame(width: min(320, max(164, availableWidth - (compact ? 32 : 232))), alignment: .leading)
+            HStack(spacing: 8) {
+                Button(tr("拒绝", "Decline"), action: onCancel)
+                    .buttonStyle(DecisionButton(color: Ink.ink, filled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button(tr("允许本次", "Allow once")) { onApprove(Self.buttonSource()) }
+                    .buttonStyle(DecisionButton(color: .white, filled: true))
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .layeredPanel(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .fixedSize(horizontal: true, vertical: true)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .overlaySurface(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("SeedDive, \(summary). \(note)")
-        .accessibilityAction(named: tr("拒绝", "Cancel"), onCancel)
+        .accessibilityAction(named: tr("拒绝", "Decline"), onCancel)
         .accessibilityAction(named: tr("允许本次", "Allow once")) { onApprove(.accessibility) }
     }
 
@@ -204,17 +215,19 @@ struct DecisionButton: ButtonStyle {
     let filled: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(TypeScale.label).foregroundStyle(color)
-            .padding(.horizontal, 12).frame(height: 31)
-            .background(filled ? Ink.brand : Ink.quiet, in: RoundedRectangle(cornerRadius: 9))
-            .brightness(configuration.isPressed ? -0.1 : 0)
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(filled ? Ink.brand : Ink.quiet, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .animation(Theme.Motion.reduce ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
 public struct CaptionOutline: Shape {
     public var tailOnLeft: Bool
     public func path(in rect: CGRect) -> Path {
-        let radii = RectangleCornerRadii(topLeading: tailOnLeft ? 5 : 14, bottomLeading: 14,
-                                         bottomTrailing: 14, topTrailing: tailOnLeft ? 14 : 5)
+        let radii = RectangleCornerRadii(topLeading: tailOnLeft ? 4 : 12, bottomLeading: 12,
+                                         bottomTrailing: 12, topTrailing: tailOnLeft ? 12 : 4)
         return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous).path(in: rect)
     }
 }
@@ -226,19 +239,19 @@ public struct VoiceCaption: View {
     public var body: some View {
         let transcript = bubble.style == .transcript
         let shown = String(bubble.text.prefix(bubble.visible(at: time)))
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                if transcript { Image(systemName: "waveform").font(TypeScale.caption) }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                if transcript { Image(systemName: "waveform").font(TypeScale.caption).foregroundStyle(Ink.ink2) }
                 else { SeedMark(size: 14) }
                 Text(transcript ? tr("你说", "You") : "SeedDive")
-                    .font(TypeScale.caption).foregroundStyle(transcript ? Ink.success : Ink.accent)
+                    .font(TypeScale.caption).foregroundStyle(transcript ? Ink.ink2 : Ink.accent)
             }
             Text(shown).font(TypeScale.bubble).foregroundStyle(Ink.ink).lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: 206, alignment: .leading)
-        .padding(.horizontal, 13).padding(.vertical, 10)
-        .layeredPanel(CaptionOutline(tailOnLeft: tailOnLeft))
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .overlaySurface(CaptionOutline(tailOnLeft: tailOnLeft))
         .opacity(bubble.opacity(at: time))
         .accessibilityHidden(true)
     }

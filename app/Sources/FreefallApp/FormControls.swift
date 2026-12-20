@@ -10,7 +10,7 @@ extension View {
         Menu {
             self.labelsHidden().pickerStyle(.inline)
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 8) {
                 Text(verbatim: value).font(monospaced ? T.mono : T.body).foregroundStyle(P.ink)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -19,7 +19,7 @@ extension View {
             }.frame(maxWidth: .infinity).contentShape(Rectangle())
         }
         .menuIndicator(.hidden).menuStyle(.borderlessButton).buttonStyle(.plain)
-        .padding(.horizontal, 11).frame(maxWidth: .infinity).frame(height: 32).seedSurface(radius: 9)
+        .padding(.horizontal, 12).frame(maxWidth: .infinity).frame(height: 32).seedSurface(radius: 8)
         .accessibilityLabel(title).accessibilityValue(value).help(value)
     }
 }
@@ -36,7 +36,7 @@ struct SeedCounter: View {
             Button { value += 1 } label: { Image(systemName: "plus") }
                 .disabled(value >= range.upperBound).accessibilityLabel(tr("增加", "Increase"))
         }
-        .buttonStyle(SeedIconButton(size: 29)).seedSurface(radius: 9)
+        .buttonStyle(SeedIconButton(size: 28)).seedSurface(radius: 8)
         .accessibilityRepresentation { Stepper(label, value: $value, in: range) }
     }
 }

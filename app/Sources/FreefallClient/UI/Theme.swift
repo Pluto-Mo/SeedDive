@@ -13,32 +13,31 @@ public enum Theme {
     }
 
     public enum Palette {
-        public static let brand = dynamic(0x2253E5, 0x3152E7)
-        public static let accent = dynamic(0x153EC6, 0x99BBFF)
-        public static let cyan = dynamic(0x149BDE, 0x48DAF5)
-        public static let indigo = dynamic(0x4934ED, 0x8072FF)
-        public static let sky = dynamic(0x3262EE, 0x8CB1FF)
-        public static let tint = dynamic(0xEAF1FF, 0x223254)
+        public static let brand = dynamic(0x005D78, 0x007994)
+        public static let accent = dynamic(0x006781, 0x65D8FF)
+        public static let cyan = dynamic(0x007D9D, 0x42D4FF)
+        public static let indigo = dynamic(0x534B83, 0xB9B5E2)
+        public static let sky = dynamic(0x006886, 0x76DBF8)
+        public static let tint = dynamic(0xE1F6FB, 0x123D49)
         public static let hold = dynamic(0x945700, 0xFFC56D)
         public static let holdDeep = dynamic(0x7D4400, 0xF6BC58)
         public static let danger = dynamic(0xB62D40, 0xFF8D9C)
-        public static let success = dynamic(0x007C67, 0x4ADFC6)
-        public static let ink = dynamic(0x182139, 0xF3F6FF)
-        public static let ink2 = dynamic(0x485977, 0xB7C5E0)
-        public static let ink3 = dynamic(0x60708A, 0x9EAECC)
-        public static let hairline = dynamic(0xDCE4F2, 0x324360)
-        public static let hairlineStrong = dynamic(0xBBCBE8, 0x495E83)
-        public static let surface = dynamic(0xFFFFFF, 0x161E31)
-        public static let surfaceSunken = dynamic(0xF5F8FF, 0x101729)
-        public static let materialTint = dynamic(0xFFFFFF, 0x161E31, la: 0.94, da: 0.94)
-        public static let midnight = Color(nsColor: NSColor(hex: 0x101729))
-        public static let shadow = dynamic(0x193B81, 0x030818, la: 0.13, da: 0.48)
-        public static let quiet = dynamic(0xF0F4FC, 0x202C45)
-        public static let positive = dynamic(0xE5FAF4, 0x123836)
+        public static let success = dynamic(0x146A50, 0x88D4B5)
+        public static let ink = dynamic(0x171C1F, 0xF6F7F5)
+        public static let ink2 = dynamic(0x50595D, 0xC6CCCE)
+        public static let ink3 = dynamic(0x62696C, 0xA5AFB2)
+        public static let hairline = dynamic(0xE4E3DF, 0x3D3D3C)
+        public static let hairlineStrong = dynamic(0xC6C6C3, 0x5C5C5A)
+        public static let surface = dynamic(0xFCFBF8, 0x1D2225)
+        public static let surfaceSunken = dynamic(0xF2F1ED, 0x15191C)
+        public static let materialTint = surface
+        public static let midnight = Color(nsColor: NSColor(hex: 0x11171B))
+        public static let shadow = dynamic(0x18191B, 0x000000, la: 0.10, da: 0.28)
+        public static let quiet = dynamic(0xEFEFEB, 0x303133)
+        public static let positive = dynamic(0xE6F3EC, 0x1E3830)
         public static let warning = dynamic(0xFFF5E2, 0x362D23)
         public static let negative = dynamic(0xFFF1F3, 0x422331)
-        public static let primaryFill = LinearGradient(colors: [brand, dynamic(0x3744DC, 0x4A43D6)],
-                                                       startPoint: .leading, endPoint: .trailing)
+        public static let primaryFill = LinearGradient(colors: [brand], startPoint: .leading, endPoint: .trailing)
     }
 
     public enum Gradient {
@@ -53,8 +52,7 @@ public enum Theme {
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        public static let backdrop = LinearGradient(colors: [Palette.surfaceSunken, Palette.tint],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+        public static let backdrop = LinearGradient(colors: [Palette.surfaceSunken], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     public enum Typography {
@@ -71,8 +69,8 @@ public enum Theme {
     }
 
     public enum Radius {
-        public static let bubble: CGFloat = 13, popover: CGFloat = 20, window: CGFloat = 16, card: CGFloat = 14
-        public static let field: CGFloat = 12, button: CGFloat = 9, segment: CGFloat = 8, keycap: CGFloat = 6
+        public static let bubble: CGFloat = 13, popover: CGFloat = 14, window: CGFloat = 14, card: CGFloat = 10
+        public static let field: CGFloat = 8, button: CGFloat = 8, segment: CGFloat = 6, keycap: CGFloat = 4
     }
 
     public enum Space {
@@ -194,30 +192,19 @@ extension NSColor {
     }
 }
 
-/// Material that honours Reduce Transparency and Increase Contrast.
+/// Opaque panels keep text readable over arbitrary window content.
 public struct LayeredPanel<S: Shape>: ViewModifier {
     let shape: S
-    let material: Material
     public func body(content: Content) -> some View {
-        let solid = Theme.Accessibility.reduceTransparency || Theme.Accessibility.increaseContrast
-            || ProcessInfo.processInfo.environment["FREEFALL_SOLID"] == "1"
-        content
-            .background {
-                if solid {
-                    shape.fill(Theme.Palette.surface)
-                } else {
-                    shape.fill(material).overlay(shape.fill(Theme.Palette.materialTint))
-                }
-            }
+        content.background(Theme.Palette.surface, in: shape)
             .overlay(shape.stroke(Theme.Accessibility.increaseContrast ? Theme.Palette.ink.opacity(0.35) : Theme.Palette.hairline,
                                   lineWidth: Theme.Accessibility.increaseContrast ? 1 : 0.5))
-            .shadow(color: Theme.Palette.shadow, radius: 14, y: 7)
-            .shadow(color: Theme.Palette.shadow.opacity(0.6), radius: 3, y: 1)
+            .shadow(color: Theme.Palette.shadow, radius: 8, y: 3)
     }
 }
 
 extension View {
-    public func layeredPanel<S: Shape>(_ shape: S, material: Material = .ultraThinMaterial) -> some View {
-        modifier(LayeredPanel(shape: shape, material: material))
+    public func layeredPanel<S: Shape>(_ shape: S, material _: Material = .ultraThinMaterial) -> some View {
+        modifier(LayeredPanel(shape: shape))
     }
 }

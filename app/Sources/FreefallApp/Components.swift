@@ -18,7 +18,6 @@ struct SeedKeycap: View {
             .background(lit ? P.tint : P.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.keycap))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.keycap)
                 .stroke(lit ? P.accent : P.hairlineStrong, lineWidth: 0.8))
-            .shadow(color: P.shadow, radius: 0.4, y: 1)
             .fixedSize()
     }
 }
@@ -80,8 +79,8 @@ struct ModeRail: View {
                     .background {
                         let shape = RoundedRectangle(cornerRadius: Theme.Radius.segment, style: .continuous)
                         if active {
-                            shape.fill(P.surface).shadow(color: P.shadow, radius: 2.5, y: 1)
-                            shape.stroke(P.accent.opacity(0.20), lineWidth: 0.8)
+                            shape.fill(P.tint)
+                            shape.stroke(P.accent.opacity(0.26), lineWidth: 0.75)
                         } else if hovered == m { shape.fill(P.surface.opacity(0.62)) }
                     }
                     .contentShape(Rectangle())
@@ -96,7 +95,6 @@ struct ModeRail: View {
             }
         }
         .padding(3)
-        .background(P.quiet, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .animation(Theme.Motion.snappy, value: mode)
     }
 }
@@ -153,9 +151,8 @@ struct SeedPrimaryButton: ButtonStyle {
         configuration.label.font(.system(size: large ? 14 : 13, weight: .semibold))
             .padding(.horizontal, large ? 20 : 14).frame(minHeight: large ? 40 : 34)
             .foregroundStyle(Color.white)
-            .background(P.primaryFill, in: RoundedRectangle(cornerRadius: large ? 11 : 9, style: .continuous))
+            .background(P.primaryFill, in: RoundedRectangle(cornerRadius: large ? 10 : 8, style: .continuous))
             .brightness(configuration.isPressed ? -0.1 : 0)
-            .shadow(color: P.brand.opacity(enabled && !configuration.isPressed ? 0.20 : 0), radius: 5, y: 2)
             .opacity(enabled ? 1 : 0.46)
             .contentShape(Rectangle())
     }
@@ -165,7 +162,7 @@ struct SeedSecondaryButton: ButtonStyle {
     var large = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: large ? 11 : 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: large ? 10 : 8, style: .continuous)
         configuration.label.font(.system(size: large ? 14 : 12.5, weight: .medium))
             .padding(.horizontal, large ? 18 : 12)
             .frame(minHeight: large ? 40 : 31)
@@ -223,10 +220,9 @@ struct SeedSwitch: ToggleStyle {
             Spacer(minLength: 4)
             Button { configuration.isOn.toggle() } label: {
                 Capsule().fill(configuration.isOn ? P.brand : P.ink3.opacity(0.47))
-                    .frame(width: 36, height: 21)
+                    .frame(width: 32, height: 20)
                     .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle().fill(.white).frame(width: 17, height: 17)
-                            .shadow(color: P.midnight.opacity(0.18), radius: 1, y: 1).padding(2)
+                        Circle().fill(.white).frame(width: 16, height: 16).padding(2)
                     }
                     .animation(Theme.Motion.snappy, value: configuration.isOn)
                     .frame(width: 38, height: 28).contentShape(Rectangle())
@@ -271,8 +267,7 @@ struct StatusTag: View {
             Text(text).font(T.caption).lineLimit(1)
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 8).frame(minHeight: 22)
-        .background(color.opacity(0.09), in: Capsule())
+        .frame(minHeight: 22)
         .accessibilityElement(children: .combine)
     }
 }
