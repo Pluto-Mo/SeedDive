@@ -126,7 +126,16 @@ struct OverlayRootView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
+            if model.islandMode && !model.questionPoints.isEmpty {
+                ForEach(Array(model.questionPoints.enumerated()), id: \.offset) { index, location in
+                    let point = local(location)
+                    if screen.contains(point) {
+                        QuestionMarkView(index: index, point: point, bounds: screen)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            if model.showsPointer && !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
                     var previous: CGPoint?
                     for dot in pose.trail {
@@ -136,7 +145,7 @@ struct OverlayRootView: View {
                             var line = Path()
                             line.move(to: last)
                             line.addLine(to: at)
-                            ctx.stroke(line, with: .linearGradient(Gradient(colors: [Theme.Palette.cyan, Theme.Palette.indigo]),
+                            ctx.stroke(line, with: model.islandMode ? .color(Theme.Palette.brand) : .linearGradient(Gradient(colors: [Theme.Palette.cyan, Theme.Palette.indigo]),
                                                                   startPoint: last, endPoint: at),
                                        style: StrokeStyle(lineWidth: max(0.5, dot.size * 0.54), lineCap: .round))
                         }
@@ -144,7 +153,7 @@ struct OverlayRootView: View {
                     }
                 }.allowsHitTesting(false)
             }
-            if let ripple = model.ripple, !Theme.Motion.reduce {
+            if !model.islandMode, let ripple = model.ripple, !Theme.Motion.reduce {
                 let progress = min(1, max(0, (pose.time - ripple.time) / 0.54))
                 ZStack {
                     Circle().fill(Theme.Palette.sky.opacity(0.13))
@@ -155,15 +164,21 @@ struct OverlayRootView: View {
                     .opacity(0.82 * (1 - progress))
                     .position(local(ripple.point)).allowsHitTesting(false)
             }
-            if model.visible && screen.insetBy(dx: -30, dy: -30).contains(tip) {
-                GuidePointer(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                             burst: model.burstStart.map { pose.time - $0 })
+            if model.showsPointer && screen.insetBy(dx: -30, dy: -30).contains(tip) {
+                Group {
+                    if model.islandMode {
+                        LandingPointer()
+                    } else {
+                        GuidePointer(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                                     burst: model.burstStart.map { pose.time - $0 })
+                    }
+                }
                     .scaleEffect(pose.scale, anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
                     .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
-                    .position(x: tip.x + 11 + pose.shake, y: tip.y + 11)
+                    .position(x: tip.x + 11 + (model.islandMode ? 0 : pose.shake), y: tip.y + 11)
                     .allowsHitTesting(false)
             }
-            if onThisScreen {
+            if onThisScreen && !model.islandMode {
                 if model.visible, let bubble = model.bubble, model.confirm == nil {
                     let area = OverlayPlacement.caption(CGSize(width: 234, height: 130), center: center, visible: safe)
                     let right = area.midX >= center.x
@@ -185,6 +200,7 @@ struct OverlayRootView: View {
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { rect in
+            guard !model.islandMode else { return }
             let owns = CGRect(origin: origin, size: size)
             if rect.isNull || rect.isEmpty {
                 if let current = model.pillRect, owns.contains(CGPoint(x: current.midX, y: current.midY)) {
@@ -300,6 +316,18 @@ public final class OverlayController {
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
     public let drawing = DrawOverlayController()
+
+    public var followQuestion: ((CGPoint) -> Void)?
+    public var islandMode: Bool = false {
+        didSet {
+            guard oldValue != islandMode else { return }
+            if model.confirm?.hoverStart != nil { model.hoverConfirm(false) }
+            model.pillRect = nil
+            model.islandMode = islandMode
+            panels.forEach { $0.ignoresMouseEvents = true }
+            OwnWindows.setTakingClicks([])
+        }
+    }
     var panels: [OverlayPanel] = []
     var timer: Timer?
     var observer: NSObjectProtocol?
@@ -390,6 +418,7 @@ public final class OverlayController {
     func step() {
         let now = BuddyModel.now
         let pointer = Displays.pointer
+        followQuestion?(pointer)
         let pointerMoved = abs(pointer.x - lastPointer.x) > 0.5 || abs(pointer.y - lastPointer.y) > 0.5
         if pointerMoved {
             lastPointer = pointer
@@ -407,6 +436,7 @@ public final class OverlayController {
             schedule(interval: restingRate)
         }
         // Clicks pass through except over a pill.
+        guard !islandMode else { return }
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
         if pill != lastPublishedPill {
             lastPublishedPill = pill
@@ -421,5 +451,39 @@ public final class OverlayController {
                 if panel.ignoresMouseEvents == take { panel.ignoresMouseEvents = !take }
             }
         }
+    }
+}
+
+/// The centre stays clear so the person can see the thing being named.
+public struct QuestionMarkView: View {
+    let index: Int
+    let point: CGPoint
+    let bounds: CGRect
+    public init(index: Int, point: CGPoint, bounds: CGRect) {
+        self.index = index
+        self.point = point
+        self.bounds = bounds
+    }
+
+    public var body: some View {
+        let offset = CGFloat(20)
+        let x = point.x > bounds.maxX - 36 ? -offset : offset
+        let y = point.y < bounds.minY + 36 ? offset : -offset
+        let color = index == 0 ? Theme.Palette.signal : Color.white
+        let ink = Theme.Palette.midnight
+        ZStack(alignment: .topLeading) {
+            Circle().stroke(ink, lineWidth: 4)
+                .overlay(Circle().stroke(color, lineWidth: 1.7))
+                .frame(width: 21, height: 21).position(point)
+            Text(index == 0 ? "A" : "B")
+                .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(ink)
+                .frame(width: 21, height: 21)
+                .background(color, in: Circle())
+                .overlay(Circle().stroke(ink, lineWidth: 1.6))
+                .position(x: point.x + x, y: point.y + y)
+        }
+        .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }

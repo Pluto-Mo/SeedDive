@@ -82,16 +82,7 @@ enum OnboardingRender {
         Shot(name: "2-permissions", step: .permissions),
         Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
         Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
-        Shot(name: "3-voice", step: .voice),
-        Shot(name: "3-voice-downloading", step: .voice,
-             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)),
-        Shot(name: "3-voice-ready", step: .voice, speech: speech(ready: [LocalSpeechModel.defaultID])) { s in
-            s.speechModel = LocalSpeechModel.defaultID
-            s.voiceOn = true
-        },
-        Shot(name: "4-practice", step: .practice),
-        Shot(name: "4-practice-typing", step: .practice, guide: .typing),
-        Shot(name: "4-practice-done", step: .practice, guide: .done),
+        Shot(name: "1-offline", step: .agent) { $0.provider = "Demo" },
     ]
 
     /// A fresh state shaped like a first launch: OpenAI picked, no key, Live
@@ -133,6 +124,7 @@ enum OnboardingRender {
             for scheme in [ColorScheme.light, .dark] {
                 reset(state)
                 shot.setup(state)
+                if shot.step != .agent { state.keyIsSaved = { $0 == Doubao.key } }
                 let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 app.appearance = appearance
                 let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,

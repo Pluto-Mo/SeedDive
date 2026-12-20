@@ -53,6 +53,7 @@ ACTION_TIMES_KEPT = 200
 MODES = {"dry-run", "background", "drive", "guide"}
 LOCAL_CAPTURE_LOST = "screen capture failed"  # frames_held reason when the local grab fails
 LOCAL_CAPTURE_RETRY_S = (0.5, 5.0)  # first and longest wait before the local grab is tried again
+GUIDE_POINT_MAX_AGE_S = 5.0  # also expire static screens if the capture heartbeat stalls
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
@@ -309,7 +310,7 @@ class Session:
         self.modes = {"dry-run"}
         self.consent = False
         self._publish_lock = asyncio.Lock()
-        self._published_tasks: dict[int, tuple[str, bool, bool]] = {}
+        self._published_tasks: dict[int, tuple[str, bool, bool, bool]] = {}
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
@@ -474,6 +475,10 @@ class Session:
 
     async def request(self, key, kind, timeout, **data):
         future = self.pending[key] = asyncio.get_running_loop().create_future()
+        live = self.live
+        if kind == "confirm.request" and isinstance(live, ArkConversation):
+            if live.begin_confirmation(key):
+                data["voice"] = True
         try:
             await self.emit(kind, **data)
             async with asyncio.timeout(timeout):
@@ -482,6 +487,8 @@ class Session:
             return None
         finally:
             self.pending.pop(key, None)
+            if kind == "confirm.request" and isinstance(live, ArkConversation):
+                live.end_confirmation(key)
 
     def resolve(self, key, value):
         future = self.pending.get(key)
@@ -554,6 +561,8 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            guide_points=True,
+            discard_audio=True,
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -580,7 +589,10 @@ class Session:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
         if kind == 2 and self.live is not None:
-            if len(payload) % 2 and not isinstance(self.live, ArkConversation):
+            if isinstance(self.live, ArkConversation):
+                self.live.feed_audio(payload, seq)
+                return
+            if len(payload) % 2:
                 raise ValueError("invalid PCM16")
             self.live.feed_audio(payload)
             return
@@ -708,13 +720,63 @@ class Session:
             except Exception:
                 raise exc from None
 
+    def _guide_selection(self, value):
+        """Bind before transcription. Revalidate after planner waits, never retarget a newer JPEG."""
+        if self.mode != "guide" or value is None:
+            return None
+
+        # An expired selection is different from a normal question. It must
+        # never become an instant command or silently use the newest cursor.
+        def missing():
+            return None
+
+        if not isinstance(value, dict) or value.keys() != {"seq", "points"}:
+            return missing
+        seq, points = value["seq"], value["points"]
+        if type(seq) is not int or not isinstance(points, list) or not 1 <= len(points) <= 2:
+            return missing
+        frame = next((f for f in self.ring.latest(self.cfg.ring_size) if f.seq == seq), None)
+        if frame is None:
+            return missing
+        for point in points:
+            if not isinstance(point, dict) or point.keys() != {"x", "y"}:
+                return missing
+            x, y = point["x"], point["y"]
+            if type(x) is not int or type(y) is not int or not (0 <= x < frame.width and 0 <= y < frame.height):
+                return missing
+        pixels = tuple((p["x"], p["y"]) for p in points)
+
+        def geometry(f):
+            return f.width, f.height, f.meta.get("display"), f.meta.get("region"), f.meta.get("scale")
+
+        original = geometry(frame)
+
+        def resolve():
+            if self.mode != "guide" or self._closed or self.stopping or self.guard_tripped():
+                return None
+            # Ring eviction normally bounds age. Also bound a stalled capture.
+            age = self.clock.now() - frame.t
+            if "captured" in frame.meta:
+                age += frame.meta["client_ts"] - frame.meta["captured"]
+            if not self._frame_ready(frame, self._fresh_cutoff) or not 0 <= age <= GUIDE_POINT_MAX_AGE_S:
+                return None
+            frames = self.ring.latest(self.cfg.ring_size)
+            if not any(f is frame for f in frames):
+                return None
+            # Until metadata arrives, the JPEG carries only the session's default display.
+            if any(not f.meta.get("meta_received") or geometry(f) != original for f in frames if f.seq >= seq):
+                return None
+            return frame, pixels
+
+        return resolve if resolve() else missing
+
     async def heard(self, text: str) -> None:
         """A transcript the app made on device after this brain could not
         transcribe the recording: the same path as this brain's own (noise
         tags dropped, a stop word stops, anything else is the user's task)."""
         await self.listen(b"", transcript=text)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def listen(self, pcm, early=None, transcript: str | None = None, *, selection=None):
         try:
             failure = None
             text = transcript
@@ -741,7 +803,7 @@ class Session:
                 await self.stop()
                 return
             if not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                await self.start(text, user=True, **({"selection": selection} if selection else {}))
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -844,6 +906,10 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                if d.get("discard") is True:
+                    self.audio_overflow = False
+                    self.drop_audio()
+                    return
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -868,7 +934,8 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                selection = self._guide_selection(d.get("guide_points"))
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, selection=selection))
                 self.drop_audio()
             case "input.text.append":
                 replay = d.get("replay", False)
@@ -891,7 +958,8 @@ class Session:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay)
+                    selection = None if replay or required else self._guide_selection(d.get("guide_points"))
+                    await self.start(d["text"], user=not replay, **({"selection": selection} if selection else {}))
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -1012,8 +1080,7 @@ class Session:
         )
 
     def describe_mcp(self, t):
-        """`describe` plus `outcome`, for MCP clients only (the app's
-        task.updated schema stays as it is): how a finished task ended.
+        """`describe` plus `outcome`, for MCP clients only: how a finished task ended.
         "needs_input" when its last run ended on a question to the user (a
         say line, public #1164): the caller should bring the question back,
         not read the task as done. "completed", "stopped", and None while it
@@ -1047,7 +1114,7 @@ class Session:
         if self.ws is None:
             return
         # One connection per session: send each task once, then only when its
-        # state, stopped flag, origin or notes change. Titles never change, and
+        # state, stopped flag, origin, input need or notes change. Titles never change, and
         # a new note invalidates its task even when nothing else did.
         async with self._publish_lock:
             for note_id, key in self.tasks.note_targets_since(self._last_note_id):
@@ -1055,11 +1122,15 @@ class Session:
                     self._published_tasks.pop(key, None)
                 self._last_note_id = note_id
             for t in self.tasks.list():
-                version = (t.status, t.id in self.stopped, t.id in self.user_tasks)
+                stopped = t.id in self.stopped
+                needs_input = t.status == "done" and not stopped and t.id in self.asked
+                version = (t.status, stopped, t.id in self.user_tasks, needs_input)
                 routine = t.id == completed and candidate is not None
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                if needs_input:
+                    data["needs_input"] = True
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
@@ -1245,17 +1316,19 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, *, selection=None):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
         await self.wait_finishing_job()
         self.idle()
+        if selection and (self.mode != "guide" or self._closed):
+            raise ValueError("Guide session changed while waiting for the question")
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
         routine = None
-        if user and key is None and provider is None:
+        if selection is None and user and key is None and provider is None:
             routine = routines.match(self.routines, text)
             if routine and (
                 not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
@@ -1264,7 +1337,7 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None:
+        if selection is None and routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
@@ -1301,6 +1374,8 @@ class Session:
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
+        if selection and user and not routine and b.cfg.guide:
+            b.guide_selection = selection
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))

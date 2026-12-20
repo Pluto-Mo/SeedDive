@@ -242,6 +242,8 @@ public struct LiveTranscript: Codable, Equatable, Sendable {
     public var role: String  // user | agent
     public var text: String
     public var final: Bool?
+    public var confirm_id: String?
+    public var audio_seq: UInt32?
 }
 
 public struct LiveActivity: Codable, Equatable, Sendable {
@@ -383,6 +385,7 @@ public struct InputNack: Codable, Equatable, Sendable {
 /// it never becomes a remembered task or preference. Absent = typed by the user.
 public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
+    public var guide_points: GuidePoints? = nil
     public var replay: Bool?
     public var routine_only: Bool? = nil
     /// The app's on-device transcript of a push to talk the brain could not
@@ -487,7 +490,23 @@ public struct FrameMeta: Codable, Equatable, Sendable {
 
 // MARK: - Typed payloads (brain -> client)
 
+/// Locations in a single shared frame, in the same pixel space as `Mapping`.
+/// These are references in a question, never executable commands.
+public struct GuidePoints: Codable, Equatable, Sendable {
+    public struct Pixel: Codable, Equatable, Sendable {
+        public let x: Int
+        public let y: Int
+        public init(x: Int, y: Int) { self.x = x; self.y = y }
+    }
+
+    public let seq: UInt32
+    public let points: [Pixel]
+    public init(seq: UInt32, points: [Pixel]) { self.seq = seq; self.points = points }
+}
+
 public struct SessionCreated: Codable, Equatable, Sendable {
+    public var discard_audio: Bool? = nil
+    public var guide_points: Bool? = nil
     public var routines: Bool? = nil
     public var session: String
     public var brain: String?
@@ -600,6 +619,7 @@ public struct ConfirmRequest: Codable, Equatable, Sendable {
     public var cmd_id: String?
     public var summary: String
     public var countdown_s: Double
+    public var voice: Bool?
     public init(confirmID: String, cmdID: String?, summary: String, countdown: Double) {
         self.confirm_id = confirmID
         self.cmd_id = cmdID
@@ -648,6 +668,7 @@ public struct NamedRoutine: Codable, Equatable, Sendable {
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
     public var routine: RoutinePlan? = nil
+    public var needs_input: Bool? = nil
     public var task_id: String
     public var state: String
     public var title: String
@@ -655,12 +676,13 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
     /// "user" when the user started it (typed, spoken, re-activated); "model"
     /// for a task the model added. Memory keeps only "user" tasks.
     public var origin: String?
-    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil) {
+    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil, needsInput: Bool? = nil) {
         self.task_id = taskID
         self.state = state
         self.title = title
         self.notes = notes
         self.origin = origin
+        self.needs_input = needsInput
     }
 
     public var startedByUser: Bool { origin == "user" }
@@ -683,6 +705,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
             notes = nil
         }
         origin = try? c.decode(String.self, forKey: .origin)
+        needs_input = try c.decodeIfPresent(Bool.self, forKey: .needs_input)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
     }
 }

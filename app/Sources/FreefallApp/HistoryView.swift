@@ -4,6 +4,7 @@ import SwiftUI
 
 extension TaskRecord {
     var statusTitle: String {
+        if needsInput == true { return tr("等你回答", "Needs an answer") }
         guard SeedLanguage.chinese else { return historyStatus.label }
         switch state {
         case "active": return "进行中"
@@ -17,8 +18,20 @@ extension TaskRecord {
     var modeTitle: String { InputMode(rawValue: mode)?.title ?? mode }
 }
 
-/// Both the plot and VoiceOver use the same six clocks. Confirmation time is
-/// inside Act. Never add it to a duration again, even in a sparse legacy log.
+extension TaskRecord {
+    var historyResult: String {
+        let replies = steps.compactMap(\.result).filter { !$0.isEmpty }
+        var lines = notes.filter { !$0.isEmpty }
+        if let last = replies.last, !lines.contains(last) { lines.append(last) }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var historyApps: [String] {
+        var seen = Set<String>()
+        return steps.compactMap(\.applicationName).filter { seen.insert($0).inserted }
+    }
+}
+
 struct HistoryTiming {
     let values: [Double]
     let waiting: Double
@@ -33,12 +46,6 @@ struct HistoryTiming {
     var segments: [Double] {
         [values[0], values[1], values[2], values[3] - waiting, waiting, values[4], values[5]]
     }
-    static let labels = [tr("采集", "See"), tr("发送", "Send"), tr("推理", "Think"), tr("操作", "Act"),
-                         tr("等待确认", "Your approval"), tr("应用", "App"), tr("检查", "Check")]
-    static let colors = [P.ink3, P.cyan, P.sky, P.indigo, P.hold, P.success, P.ink2]
-    var description: String {
-        zip(Self.labels, segments).map { "\($0) \(String(format: "%.0f", $1)) ms" }.joined(separator: " · ")
-    }
 }
 
 struct HistoryView: View {
@@ -52,7 +59,9 @@ struct HistoryView: View {
 
     static func filter(_ tasks: [TaskRecord], matching query: String) -> [TaskRecord] {
         let term = searchTerm(query)
-        return term.isEmpty ? tasks : tasks.filter { $0.title.localizedCaseInsensitiveContains(term) }
+        return term.isEmpty ? tasks : tasks.filter { task in
+            ([task.title, task.historyResult] + task.historyApps).contains { $0.localizedCaseInsensitiveContains(term) }
+        }
     }
 
     static func detailTask(from tasks: [TaskRecord], matching query: String, selection: String?) -> TaskRecord? {
@@ -60,10 +69,10 @@ struct HistoryView: View {
         return visible.first { $0.id == selection } ?? visible.first { $0.state != "active" } ?? visible.first
     }
 
-    var groups: [(String, [TaskRecord])] {
+    private func groups(for tasks: [TaskRecord]) -> [(String, [TaskRecord])] {
         let cal = Calendar.current
         var today: [TaskRecord] = [], yesterday: [TaskRecord] = [], earlier: [TaskRecord] = []
-        for task in Self.filter(state.tasks, matching: query) {
+        for task in tasks {
             if cal.isDateInToday(task.started) { today.append(task) }
             else if cal.isDateInYesterday(task.started) { yesterday.append(task) }
             else { earlier.append(task) }
@@ -81,20 +90,31 @@ struct HistoryView: View {
                 detail(task).id(task.id)
             } else { empty }
         }
-        .frame(width: 910, height: 628)
-        .ignoresSafeArea().foregroundStyle(P.ink).tint(P.brand).background(P.surfaceSunken)
+        .frame(width: 976, height: 640)
+        .ignoresSafeArea().foregroundStyle(P.ink).tint(P.brand).background(P.surface)
         .onAppear { if selection == nil { selection = visible?.id } }
         .onChange(of: visible?.id) { _, _ in copyFeedback = nil }
     }
 
     private func index(_ selected: String?) -> some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack(spacing: 9) {
-                SeedMark(size: 23)
+        let visible = Self.filter(state.tasks, matching: query)
+        let groups = groups(for: visible)
+        let completed = visible.filter(\.landed).count
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                SeedMark(size: 21)
                 Text(tr("任务记录", "History")).font(.system(size: 19, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(state.tasks.count)").font(T.monoStrong).foregroundStyle(P.ink2)
-            }.padding(.horizontal, 19).padding(.top, 38)
+                if !Self.searchTerm(query).isEmpty {
+                    Text(tr("\(visible.count) 条结果", "\(visible.count) \(visible.count == 1 ? "match" : "matches")"))
+                        .font(T.callout).foregroundStyle(P.ink2).monospacedDigit()
+                } else if completed > 0 {
+                    Text(tr("已完成 \(completed)/\(visible.count)", "\(completed) of \(visible.count) done"))
+                        .font(T.callout).foregroundStyle(P.ink2).monospacedDigit()
+                } else if !visible.isEmpty {
+                    Text("\(visible.count)").font(T.callout).foregroundStyle(P.ink2).monospacedDigit()
+                }
+            }.padding(.horizontal, 20).padding(.top, 36)
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(P.ink3)
                 TextField(tr("搜索任务", "Search tasks"), text: $query).textFieldStyle(.plain)
@@ -103,7 +123,7 @@ struct HistoryView: View {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(SeedIconButton(size: 20)).accessibilityLabel(tr("清除搜索", "Clear search"))
                 }
-            }.padding(.horizontal, 10).frame(height: 34).seedSurface(radius: 10, fill: P.surfaceSunken).padding(.horizontal, 15)
+            }.padding(.horizontal, 10).frame(height: 32).background(P.surface, in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 16)
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
@@ -125,173 +145,174 @@ struct HistoryView: View {
                     if let id { reader.scrollTo(id) }
                 }
             }
-        }.frame(width: 263).background(P.surface)
+        }.frame(width: 276).background(P.surfaceSunken)
     }
 
     func row(_ task: TaskRecord, selected: Bool) -> some View {
         Button { selection = task.id } label: {
-            HStack(alignment: .top, spacing: 9) {
-                ActionGlyph(status: task.historyStatus.glyph)
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                historyMark(task, on: selected ? P.tint : hover == task.id ? P.quiet : P.surfaceSunken)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(task.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? P.accent : P.ink).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Text(task.started.formatted(date: .omitted, time: .shortened))
-                        Text("·")
-                        Text(task.modeTitle)
+                        Text(status(task)).foregroundStyle(isWaiting(task) ? P.hold : P.ink2)
+                        Text(task.modeTitle).lineLimit(1).layoutPriority(-1)
                         Spacer(minLength: 1)
-                        if let duration = task.duration { Text(formatDuration(duration)).monospacedDigit() }
-                    }.font(T.caption).foregroundStyle(P.ink2)
+                    }.font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? P.tint : hover == task.id ? P.quiet : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .padding(.horizontal, 10).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? P.tint : hover == task.id ? P.quiet : .clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 ? task.id : nil }.help(task.title)
-        .accessibilityElement(children: .combine).accessibilityValue(task.statusTitle)
+        .accessibilityElement(children: .combine).accessibilityValue(status(task))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     var empty: some View {
         let noTasks = Self.searchTerm(query).isEmpty
-        return VStack(spacing: 14) {
-            if noTasks { OrbitArtwork(size: 118).padding(.bottom, 16) }
-            else { Image(systemName: "text.magnifyingglass").font(.system(size: 33, weight: .light)).foregroundStyle(P.accent) }
+        return VStack(spacing: 12) {
             Text(noTasks ? tr("还没有任务", "No tasks yet") : tr("没有匹配的任务", "No matching tasks")).font(T.title)
             if noTasks {
-                Text(tr("发出第一条指令后，可在这里查看执行步骤。", "Your first request and its steps will appear here.")).font(T.body).foregroundStyle(P.ink2)
+                Text(tr("从小岛发起任务后，在这里回看结果和步骤。", "Start a task in Agent Island to see its result and steps here."))
+                    .font(T.body).foregroundStyle(P.ink2)
             } else {
                 Button(tr("清除搜索", "Clear search")) { query = "" }.buttonStyle(SeedSecondaryButton())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    func detail(_ task: TaskRecord) -> some View {
-        let times = task.steps.map(HistoryTiming.init)
-        let scale = max(1, times.map(\.total).max() ?? 1)
-        let waiting = times.map(\.waiting).reduce(0, +)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                let glyph = ActionGlyph(status: task.historyStatus.glyph)
-                StatusTag(text: task.statusTitle, color: glyph.hue, symbol: glyph.icon)
-                Text(task.started.formatted(date: .abbreviated, time: .shortened)).font(T.callout).foregroundStyle(P.ink2)
-                Spacer()
-                Text(task.modeTitle).font(T.label).foregroundStyle(P.ink2)
-            }.padding(.horizontal, 26).padding(.top, 36).padding(.bottom, 13)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(task.title).font(.system(size: 23, weight: .semibold)).textSelection(.enabled)
-                        .lineSpacing(3).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 0) {
-                        metric(tr("任务用时", "Elapsed"), task.duration.map(formatDuration) ?? "—")
-                        Rectangle().fill(P.hairline).frame(width: 1, height: 30)
-                        metric(tr("操作步骤", "Actions"), String(task.steps.count))
-                        Rectangle().fill(P.hairline).frame(width: 1, height: 30)
-                        metric(tr("等待确认", "Waiting for you"), waiting > 0 ? formatDuration(waiting / 1000) : "—")
-                    }.padding(.vertical, 15).seedSurface()
-                    if !task.notes.isEmpty {
-                        HStack(alignment: .firstTextBaseline, spacing: 9) {
-                            Image(systemName: "text.alignleft").foregroundStyle(P.accent)
-                            Text(task.notes.joined(separator: "\n")).font(T.body).foregroundStyle(P.ink2)
-                                .lineSpacing(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        }.padding(.horizontal, 4)
-                    }
-                    if task.steps.isEmpty {
-                        PreferenceHint(tr("这条记录还没有执行步骤。", "No steps are recorded for this task."))
-                    } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text(tr("步骤耗时", "Action timing")).font(T.headline).accessibilityAddTraits(.isHeader)
-                                Spacer()
-                                Text(tr("最长一步", "Longest step") + "  " + formatDuration(scale / 1000))
-                                    .font(T.caption).foregroundStyle(P.ink2)
-                            }
-                            legend
-                            LazyVStack(spacing: 0) {
-                                ForEach(Array(task.steps.enumerated()), id: \.offset) { i, step in
-                                    Rectangle().fill(P.hairline).frame(height: 0.8)
-                                    actionRow(i + 1, step, time: times[i], scale: scale)
-                                }
-                            }
-                        }.padding(17).seedSurface()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.bottom, 22)
-            }.scrollBounceBehavior(.basedOnSize)
-            Rectangle().fill(P.hairline).frame(height: 0.8)
-            HStack(spacing: 13) {
-                if let message = copyFeedback { PreferenceHint(message) }
-                Spacer()
-                Button {
-                    let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
-                    copyFeedback = state.pasteboard.write(log) ? tr("已复制", "Copied") : tr("复制失败", "Copy failed")
-                } label: { Label(tr("复制日志", "Copy log"), systemImage: "doc.on.doc") }
-                    .buttonStyle(SeedSecondaryButton()).disabled(task.steps.isEmpty)
-                Button {
-                    state.mode = .dryRun
-                    state.ask(task.title, replay: true)
-                } label: { Label(tr("预演回放", "Replay in Dry run"), systemImage: "arrow.clockwise") }
-                    .buttonStyle(SeedPrimaryButton())
-                    .help(tr("仅演示步骤，不会点击或输入。", "Preview the task without clicking or typing."))
-            }.padding(.horizontal, 26).frame(height: 64).background(P.surface)
+    private func isWaiting(_ task: TaskRecord) -> Bool {
+        state.current?.id == task.id && (state.pendingDecision != nil || (task.run == nil && state.waitingForDecision))
+    }
+
+    private func status(_ task: TaskRecord) -> String {
+        isWaiting(task) ? tr("等你确认", "Needs approval") : task.statusTitle
+    }
+
+    private var rule: some View { Rectangle().fill(P.hairline).frame(height: 1) }
+
+    @ViewBuilder private func historyMark(_ task: TaskRecord, on background: Color) -> some View {
+        let status = isWaiting(task) ? IslandSignal.waiting : task.historySignal
+        if status == .idle {
+            Image(systemName: "stop.fill").font(T.caption).foregroundStyle(P.ink2)
+                .frame(width: 18, height: 18).accessibilityHidden(true)
+        } else {
+            IslandMark(signal: status, size: 18, background: background, still: true)
         }
     }
 
-    func metric(_ name: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(name).font(T.callout).foregroundStyle(P.ink2)
-            Text(value).font(.system(size: 20, weight: .medium)).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).accessibilityElement(children: .combine)
-    }
-
-    var legend: some View {
-        HStack(spacing: 13) {
-            ForEach(0..<7, id: \.self) { i in
-                HStack(spacing: 4) {
-                    if i == 4 { WaitPattern().frame(width: 10, height: 10).clipShape(RoundedRectangle(cornerRadius: 2)) }
-                    else { Circle().fill(HistoryTiming.colors[i]).frame(width: 7, height: 7) }
-                    Text(HistoryTiming.labels[i]).font(T.caption).foregroundStyle(P.ink2)
+    private func detail(_ task: TaskRecord) -> some View {
+        let result = task.historyResult
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    historyMark(task, on: P.surface)
+                    Text(status(task)).foregroundStyle(isWaiting(task) ? P.hold : P.ink)
                 }
+                Text(task.modeTitle)
+                Spacer()
+                Text(task.started.formatted(.dateTime.year().month().day().hour().minute().locale(Locale(identifier: SeedLanguage.current.rawValue))))
             }
-        }.accessibilityHidden(true)
-    }
-
-    func actionRow(_ n: Int, _ step: Step, time: HistoryTiming, scale: Double) -> some View {
-        HStack(spacing: 10) {
-            Text(String(format: "%02d", n)).font(T.mono).foregroundStyle(P.ink3)
-            ActionGlyph(status: step.ok ? step.status : .failed)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(step.text.isEmpty ? step.line : step.text).font(T.body).lineLimit(1)
-                if !step.text.isEmpty { Text(step.line).font(T.mono).foregroundStyle(P.ink2).lineLimit(1).truncationMode(.middle) }
-            }.frame(width: 181, alignment: .leading).help(step.text + "\n" + step.line)
-            GeometryReader { proxy in
-                HStack(spacing: 0) {
-                    ForEach(0..<7, id: \.self) { i in
-                        let width = proxy.size.width * (time.segments[i] / scale)
-                        if i == 4 { WaitPattern().frame(width: width) }
-                        else { Rectangle().fill(HistoryTiming.colors[i]).frame(width: width) }
+            .font(T.callout).foregroundStyle(P.ink2)
+            .padding(.horizontal, 40).padding(.top, 38).padding(.bottom, 18)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(task.title).font(.system(size: 24, weight: .semibold))
+                            .lineSpacing(4).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        if !result.isEmpty {
+                            let copied = copyFeedback == tr("已复制", "Copied")
+                            Button {
+                                let ok = state.pasteboard.write(result)
+                                copyFeedback = ok ? tr("已复制", "Copied") : tr("复制失败", "Copy failed")
+                                if ok {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                        if copyFeedback == tr("已复制", "Copied") { copyFeedback = nil }
+                                    }
+                                }
+                            } label: {
+                                Label(copied ? tr("已复制", "Copied") : (copyFeedback ?? tr("复制结果", "Copy result")),
+                                      systemImage: copied ? "checkmark" : "doc.on.doc")
+                                    .font(T.callout)
+                                    .foregroundStyle(copied ? P.success : P.accent)
+                            }
+                            .buttonStyle(.plain)
+                            .fixedSize()
+                        }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).background(P.quiet).clipShape(Capsule())
-            }.frame(height: 9).help(time.description)
-            Text(time.total == 0 ? "—" : String(format: "%.2f s", time.total / 1000)).font(T.monoStrong.monospacedDigit())
-                .lineLimit(1).minimumScaleFactor(0.72).frame(width: 73, alignment: .trailing)
-        }.padding(.vertical, 12)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(tr("第 \(n) 步，", "Action \(n), ") + step.text + ", " + time.description)
-    }
-}
-
-struct WaitPattern: View {
-    var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(P.warning))
-            var ribbons = Path()
-            for x in stride(from: -size.height, to: size.width, by: 5) {
-                ribbons.move(to: CGPoint(x: x, y: size.height))
-                ribbons.addLine(to: CGPoint(x: x + size.height, y: 0))
+                    if isWaiting(task) {
+                        Text(tr("请在 Agent Island 核对操作和对象。", "Review the action and target in Agent Island."))
+                            .foregroundStyle(P.hold)
+                    }
+                    if !result.isEmpty {
+                        Text(result).font(.system(size: 16)).lineSpacing(6).textSelection(.enabled)
+                    } else {
+                        Text(task.state == "active" || task.state == "queued"
+                             ? tr("进行中", "In progress") : tr("暂无结果", "No result"))
+                            .foregroundStyle(P.ink2)
+                    }
+                    let hasApps = !task.historyApps.isEmpty
+                    let approvals = task.approvals ?? []
+                    if hasApps || !approvals.isEmpty {
+                        rule.padding(.vertical, 4)
+                        Grid(alignment: .topLeading, horizontalSpacing: 32, verticalSpacing: 16) {
+                            if hasApps {
+                                GridRow {
+                                    Text(tr("应用", "Apps")).foregroundStyle(P.ink2)
+                                    Text(task.historyApps.joined(separator: tr("、", ", ")))
+                                }
+                            }
+                            if !approvals.isEmpty {
+                                GridRow {
+                                    Text(tr("已批准", "Approved")).foregroundStyle(P.ink2)
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        ForEach(Array(approvals.enumerated()), id: \.offset) { _, approval in
+                                            HStack {
+                                                Text(approval.action.title)
+                                                if let id = approval.commandID,
+                                                   let app = task.steps.first(where: { $0.id == id })?.applicationName {
+                                                    Text(app)
+                                                }
+                                                Text(approval.date.formatted(date: .omitted, time: .standard)).foregroundStyle(P.ink2)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }.font(T.body)
+                    }
+                    let readableSteps = task.steps.filter { !$0.text.isEmpty }
+                    if !readableSteps.isEmpty {
+                        DisclosureGroup(tr("查看经过（\(readableSteps.count) 步）", "Steps (\(readableSteps.count))")) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(readableSteps.enumerated()), id: \.offset) { idx, step in
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text("\(idx + 1).").font(T.caption).foregroundStyle(P.ink3).monospacedDigit()
+                                            .frame(width: 22, alignment: .trailing)
+                                        Text(step.text).font(T.callout).foregroundStyle(step.status == .failed ? P.danger : P.ink2)
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                            }.padding(.top, 10)
+                        }
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 40).padding(.bottom, 32)
+            }.scrollBounceBehavior(.basedOnSize)
+            if state.current?.id == task.id {
+                HStack {
+                    Spacer()
+                    if let decision = state.pendingDecision {
+                        Button(tr("拒绝", "Decline")) { state.decline(decision) }.buttonStyle(SeedSecondaryButton())
+                    }
+                    StopControl(action: state.stop)
+                }.padding(.horizontal, 40).frame(height: 68).background(P.surface)
             }
-            context.stroke(ribbons, with: .color(P.hold), lineWidth: 1.6)
-        }.clipped()
+        }
     }
 }

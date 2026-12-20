@@ -24,13 +24,8 @@ extension SettingsView {
                     if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
                         Text(tr("已断开，使用系统默认", "Disconnected (system default)")).tag(uid)
                     }
-                }.seedPicker(tr("麦克风", "Microphone"), value: microphoneName).frame(width: 231)
+                }.seedPicker(tr("麦克风", "Microphone"), value: microphoneName).frame(width: 244)
             }
-            PreferenceRow(tr("输入格式", "Format")) {
-                Text(tr("24 kHz · 单声道 · 40 ms", "24 kHz · mono · 40 ms")).font(T.mono).foregroundStyle(P.ink2)
-            }
-            PreferenceHint(tr("按住说话时录音。开启连续语音后，麦克风会保持打开。设备断开时回到系统默认输入。",
-                              "The mic opens while you hold the talk keys and stays open in Live. If disconnected, the system input takes over."))
         }.onAppear { if !preview { microphoneList = state.microphones.inputDevices() } }
         PreferenceGroup(tr("语音转文字", "Speech to text"), icon: "waveform") {
             PreferenceRow(tr("口语语言", "Spoken language")) {
@@ -42,28 +37,42 @@ extension SettingsView {
                         let name = option.code == "" ? "自动检测" : Locale(identifier: "zh-Hans").localizedString(forLanguageCode: option.code) ?? option.name
                         Text(tr(name, option.name)).tag(option.code)
                     }
-                }.seedPicker(tr("口语语言", "Spoken language"), value: spokenLanguage).frame(width: 231)
+                }.seedPicker(tr("口语语言", "Spoken language"), value: spokenLanguage).frame(width: 244)
             }
             PreferenceSwitch(tr("使用本机 Whisper 服务", "Use a local Whisper server"),
-                             tr("请先在 \(BrainLaunch.Voice.localURL) 配置服务。音频仅留在本机，转写文字发给规划模型。此时无法使用连续语音。",
-                                "Set up Whisper at \(BrainLaunch.Voice.localURL) first. Audio stays on this Mac. Only the transcript goes to your model. Live stays off."),
+                             tr("连接 \(BrainLaunch.Voice.localURL)，音频仅留本机并关闭连续语音",
+                                "Connects to \(BrainLaunch.Voice.localURL); audio stays local and Live stays off."),
                              Binding(get: { state.voiceLocal }, set: { state.setVoiceLocal($0) }))
             if let m = LocalSpeechModel.named(state.speechModel) {
                 PreferenceHint(tr("下方已选择 \(m.name)，会优先使用该模型，连续语音仍然关闭。",
                                   "\(m.name) below takes precedence and keeps Live off even if you turn this switch off."))
             }
         }
-        if state.providerSpec == LiveProviders.doubao {
-            PreferenceGroup(tr("豆包连续语音", "Doubao Live"), icon: "waveform.and.mic") {
-                PreferenceSwitch(tr("使用豆包 Seed 处理连续语音", "Use Doubao Seed for Live"),
-                                 tr("在指令面板打开连续语音后，停顿时将一段录音发送到火山方舟。执行请求时再发送当前画面。再次说话可打断，回复由本机朗读。",
-                                    "Start Live in the command panel. Each pause sends a voice clip to Volcengine Ark. Accepted requests send a fresh screen. Speak to interrupt. Replies use the system voice."),
-                                 Binding(get: { state.doubaoLive }, set: {
-                                     state.doubaoLive = $0
-                                     state.brainSettingsChanged()
+        if LiveProviders.isDoubao(state.providerSpec) || (!state.usesArk && state.provider != "Demo") {
+            let clips = state.usesArk
+            let stream = state.selectedLiveProvider
+            PreferenceGroup(clips ? tr("豆包连续语音", "Doubao Live") : tr("连续语音", "Live voice"), icon: "waveform.and.mic") {
+                PreferenceSwitch(tr("唤起小岛时自动开启连续语音", "Start hands-free voice when summoned"),
+                                 clips ? tr("停顿后按句发给火山方舟。点停止或连按两次 Esc 关麦。", "Sends clips to Ark on pause. Stop or press Esc twice to mute.")
+                                  : tr("向 \(stream) 实时传输声音。点停止或连按两次 Esc 关麦。", "Streams audio to \(stream). Stop or press Esc twice to mute."),
+                                 Binding(get: { clips ? state.doubaoLive : state.realtimeOnWake == stream }, set: {
+                                     if clips {
+                                         state.doubaoLive = $0
+                                         state.brainSettingsChanged()
+                                     } else {
+                                         state.realtimeOnWake = $0 ? stream : nil
+                                     }
                                  }))
                 .disabled(state.live || state.wantsLive || state.listening || state.current != nil
                           || state.voiceKeptLocal || state.voiceStaysLocal || state.status == .connecting)
+                if state.voiceKeptLocal || state.voiceStaysLocal {
+                    PreferenceHint(tr("当前使用本机转写，连续语音已关闭。",
+                                      "Live is unavailable while transcription stays on this Mac."))
+                } else if state.status == .connecting {
+                    PreferenceHint(tr("连接完成后可更改此项。", "Wait for the connection to finish before changing this setting."))
+                } else if state.live || state.wantsLive || state.listening || state.current != nil {
+                    PreferenceHint(tr("停止收音并结束当前任务后可更改此项。", "Stop listening and finish the current task to change this setting."))
+                }
             }
         }
         SpeechRecognitionSection(state: state)
@@ -81,14 +90,14 @@ extension SettingsView {
 
     var spokenReplies: some View {
         PreferenceGroup(tr("朗读回复", "Spoken replies"), icon: "speaker.wave.2") {
-            PreferenceSwitch(tr("朗读回复", "Speak replies"), tr("始终显示文字，开启后同时朗读。", "The text stays visible while you listen."), $state.voiceOn)
+            Toggle(tr("朗读回复", "Speak replies"), isOn: $state.voiceOn)
             let local = state.speechSettings.engine == .system
             PreferenceRow(tr("朗读方式", "Voice engine")) {
                 if state.singlePlatform {
                     StatusTag(text: tr("本机系统语音", "On this Mac"), color: P.accent, symbol: "desktopcomputer")
                 } else {
                     SetupSegments(label: tr("朗读方式", "Voice engine"), options: [(SpeechSettings.Engine.system, tr("本机系统语音", "On this Mac")), (.openai, "OpenAI")],
-                                  selection: $state.voiceEngine).frame(width: 262)
+                                  selection: $state.voiceEngine).frame(width: 264)
                         .disabled(!state.voiceOn)
                         .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
                 }
@@ -107,7 +116,7 @@ extension SettingsView {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }
                 }.seedPicker(tr("声音", "Voice"), value: voice.wrappedValue.isEmpty ? tr("默认", "Default")
-                                  : voices.first { $0.id == state.voiceName }?.name ?? voice.wrappedValue.capitalized).frame(width: 211)
+                                  : voices.first { $0.id == state.voiceName }?.name ?? voice.wrappedValue.capitalized).frame(width: 212)
                 Button(tr("试听", "Play sample")) { state.playTestReply() }
                     .accessibilityHint(tr("用所选声音朗读示例，无需麦克风。", "Speak a sample in the chosen voice, without the mic."))
             }.disabled(!state.voiceOn)
@@ -116,10 +125,11 @@ extension SettingsView {
                 SeedRange(value: $state.voiceRate).frame(width: 180, height: 28).accessibilityLabel(tr("语速", "Speech rate"))
                 Text(tr("快", "Fast")).font(T.caption).foregroundStyle(P.ink3)
             }.disabled(!state.voiceOn)
-            PreferenceHint(local ? tr("使用系统朗读时无需密钥，回复文字不会额外发往云端。按说话快捷键或 Esc 停止。",
-                                      "System speech uses no key and sends no text off this Mac. The talk keys or Esc stop it.")
-                : state.keyIsSaved("OPENAI_API_KEY") ? cloudSpeechNote
-                : tr("请在模型设置中添加 OpenAI 密钥，添加前由本机朗读。", "Add an OpenAI key in Models. Until then this Mac speaks replies."))
+            if !local && !state.startingLocalService && !state.keyIsSaved("OPENAI_API_KEY") {
+                PreferenceHint(tr("添加 OpenAI 密钥前由本机朗读", "Add an OpenAI key in Models; using local speech until then"))
+            } else if state.voiceOn {
+                PreferenceHint(tr("按 Esc 停止朗读", "Press Esc to stop speaking"))
+            }
         }
     }
 }

@@ -142,7 +142,10 @@ public enum DrawParser {
     }
 
     static func text(_ raw: String, _ shape: DrawShape) throws -> String {
-        let t = CommandParser.unquote(raw)
+        try validatedText(CommandParser.unquote(raw), for: shape)
+    }
+
+    public static func validatedText(_ t: String, for shape: DrawShape) throws -> String {
         if shape == .card || shape == .answer {
             let limit = shape == .card ? DrawLimits.maxCard : DrawLimits.maxAnswer
             let s = t.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -84,4 +84,85 @@ import Testing
         label(s, "Listening")
         #expect(s.overlay?.model.state == .idle)
     }
+
+    @Test func spokenPermissionBelongsToOneVisibleRequest() throws {
+        let s = session(sendsMicrophone: true)
+        let model = try #require(s.overlay?.model)
+        s.overlay?.islandMode = true
+        var now = 100.0
+        model.clock = { now }
+        model.injectedReason = { nil }
+        var decisions: [String] = []
+        var log: [String] = []
+        model.onConfirm = { id, yes in if yes { decisions.append(id) } }
+        model.onLog = { log.append($0) }
+        let speech = FakeSpeech()
+        s.speaker = speech
+        s.microphoneOpen = { true }
+        s.startLive(provider: LiveProviders.doubao)
+        s.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true, "provider": .string(LiveProviders.doubao)]))
+        func request(_ id: String, voice: Bool = true) {
+            s.handle(Envelope(type: EventType.confirmRequest, ts: 1, data: [
+                "confirm_id": .string(id), "summary": "Send?", "countdown_s": 60, "voice": .bool(voice),
+            ]))
+        }
+        func hear(_ id: String, _ seq: UInt32, text: String = "允许本次", final: Bool = true, role: String = "user") {
+            s.handle(Envelope(type: EventType.liveTranscript, ts: 2, data: [
+                "confirm_id": .string(id), "audio_seq": .number(Double(seq)), "role": .string(role),
+                "text": .string(text), "final": .bool(final),
+            ]))
+        }
+        let spoken = Data(repeating: 32, count: 1920)
+        request("one")
+        #expect(model.confirm?.voice == true && speech.stops == 1)
+        now += 1
+        s.speakLive = true
+        s.say("允许本次")
+        #expect(speech.spoken.isEmpty)
+        s.sendLiveMicrophone(spoken, seq: 7, capturedAt: 100.2)
+        s.sendLiveMicrophone(Data(count: 1920), seq: 8, capturedAt: now)
+        hear("one", 7)
+        hear("one", 8)
+        s.sendAudio(spoken, seq: 9)  // push-to-talk has no live capture provenance
+        hear("one", 9)
+        s.sendLiveMicrophone(spoken, seq: 1, capturedAt: now)
+        hear("one", 1, text: "不允许本次")
+        hear("one", 1, final: false)
+        hear("one", 1, role: "agent")
+        hear("other", 1)
+        s.handle(Envelope(type: EventType.liveTranscript, ts: 2, data: [
+            "role": "user", "text": "允许本次", "final": true,
+        ]))
+        #expect(decisions.isEmpty && model.confirm?.id == "one")
+        hear("one", 1)
+        #expect(decisions == ["one"] && model.confirm == nil)
+        #expect(log.contains("confirmation one approved (voice)"))
+        hear("one", 1)
+        request("two")
+        now += 1
+        hear("two", 1)
+        hear("one", 1)
+        s.sendLiveMicrophone(spoken, seq: 2, capturedAt: now)
+        model.injectedReason = { "busy" }
+        hear("two", 2)
+        model.injectedReason = { nil }
+        hear("two", 2)
+        s.sendLiveMicrophone(spoken, seq: 3, capturedAt: now)
+        now += 10
+        hear("two", 3)
+        #expect(decisions == ["one"] && model.confirm?.id == "two")
+        model.answerConfirm(false)
+        request("manual", voice: false)
+        #expect(model.confirm?.voice == false)
+        now += 1
+        s.sendLiveMicrophone(spoken, seq: 4, capturedAt: now)
+        hear("manual", 4)
+        model.answerConfirm(false)
+        request("stopped")
+        now += 1
+        s.sendLiveMicrophone(spoken, seq: 5, capturedAt: now)
+        s.stopLive()
+        hear("stopped", 5)
+        #expect(decisions == ["one"])
+    }
 }

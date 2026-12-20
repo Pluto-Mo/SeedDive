@@ -62,25 +62,39 @@ enum CatalogRender {
                 try save("history-empty", HistoryView(state: state))
                 try save("sharing", DisclosureView(state: state))
                 state.keyIsSaved = { $0 == Doubao.key }
-                try save("command", ArkBar(state: state, hide: {}, settings: {}))
-                try save("ready", PopoverView(state: state))
+                try save("brand", PointingPoster())
+                #if DEBUG
+                let tuner = IslandTuner()
+                tuner.preview = .thinking
+                try save("motion-tuner", TuningView(tuner: tuner).frame(width: 650, height: 700))
+                #endif
+                try save("command", AgentIsland(state: state, preview: .ready))
+                try save("ready", AgentIsland(state: state, preview: .invitation))
                 state.captureMode = .app
                 state.privateApp = "Safari"
                 state.draft = tr("帮我找到上次会议的纪要", "Find the notes from our last meeting")
                 state.mode = .guide
-                try save("command-guide", ArkBar(state: state, hide: {}, settings: {}))
+                try save("command-guide", AgentIsland(state: state, preview: .typing))
+                state.listening = true
+                state.micBars = 4
+                let pair = IslandSession(state: state, preview: .listening, previewPoints: 2)
+                try save("pointing", AgentIsland(session: pair))
+                state.micBars = nil
+                state.listening = false
                 state.privateApp = tr("本机演示用的一个非常长的应用窗口名称", "An application with a very long window name")
                 state.live = true
                 state.arkFrameReady = true
                 state.liveReady = false
-                try save("command-long", ArkBar(state: state, hide: {}, settings: {}))
+                try save("command-long", AgentIsland(state: state, preview: .listening))
                 state.live = false
                 state.privateApp = "Safari"
                 state.arkFrameReady = false
                 state.status = .unreachable(tr("本机服务没有响应，请检查连接。", "The local service is unavailable. Check the connection."))
                 state.brainNote = tr("连接已断开。恢复后可继续输入。", "The connection dropped. Reconnect to continue.")
-                try save("command-offline", ArkBar(state: state, hide: {}, settings: {}))
-                try save("offline", PopoverView(state: state))
+                state.answer = state.brainNote
+                try save("command-offline", AgentIsland(state: state, preview: .problem))
+                try save("offline", AgentIsland(state: state, preview: .problem))
+                state.answer = nil
                 state.brainNote = nil
                 state.draft = ""
                 state.arkFrameReady = true
@@ -89,42 +103,67 @@ enum CatalogRender {
                 state.liveReady = true
                 state.micBars = 4
                 state.label = .listening
-                try save("command-live", ArkBar(state: state, hide: {}, settings: {}))
+                try save("command-live", AgentIsland(state: state, preview: .listening))
+                state.turnProgress = .thinking
+                try save("command-thinking", AgentIsland(state: state, preview: .processing))
+                state.turnProgress = .working
+                try save("command-working", AgentIsland(state: state, preview: .working))
+                state.answer = tr("搜索框在右上角。", "Search is in the upper right.")
+                state.turnProgress = .done
+                try save("command-done", AgentIsland(state: state, preview: .reply))
+                state.turnProgress = .idle
+                try save("command-live-reply", AgentIsland(state: state, preview: .reply))
+                state.answer = nil
                 state.live = false
                 state.liveReady = false
                 state.micBars = nil
                 state.label = .idle
                 state.mode = .background
                 state.answer = tr("找到了两份会议纪要。最新一份是周五的产品设计评审，另一份是周三的项目例会。", "I found two sets of meeting notes. The latest is Friday’s design review, followed by Wednesday’s project sync.")
-                try save("reply", PopoverView(state: state))
+                try save("command-reply", AgentIsland(state: state, preview: .reply))
+                try save("reply", AgentIsland(state: state, preview: .reply))
                 state.answer = nil
                 state.privateApp = ""
                 state.captureMode = .screen
                 _ = Shots.sample()
                 state.arkFrameReady = true
+                try save("command-active", AgentIsland(state: state, preview: .working))
                 try save("history", HistoryView(state: state))
-                try save("activity", PopoverView(state: state))
-                try save("compact", PopoverView(state: state, maximumHeight: 466))
+                try save("activity", AgentIsland(state: state, preview: .working))
+                try save("compact", AgentIsland(state: state, preview: .working))
                 let prompt = tr("将「设计评审纪要」发送给林小满？", "Send the design review notes to Lin?")
-                try save("approve", DecisionBar(summary: prompt, remaining: 3, total: 5, onApprove: { _ in }, onCancel: {}).padding(18))
-                try save("approval-long", DecisionBar(summary: String(repeating: prompt + " ", count: 4), remaining: 2, total: 5, hovering: true,
-                                                      onApprove: { _ in }, onCancel: {}).padding(18))
-                try save("pointer", PointerStates())
+                state.live = true
+                state.liveReady = true
+                state.micBars = 2
+                state.overlay.model.requestConfirm(id: "live", summary: prompt, countdown: state.confirmationWait, voice: true)
+                try save("command-approval-live", AgentIsland(state: state, preview: .approval))
+                state.overlay.model.answerConfirm(false)
+                state.live = false
+                state.liveReady = false
+                state.micBars = nil
+                state.overlay.model.requestConfirm(id: "preview", summary: prompt, countdown: 5)
+                try save("approve", AgentIsland(state: state, preview: .approval))
+                state.overlay.model.requestConfirm(id: "long", summary: String(repeating: prompt + " ", count: 6), countdown: 5)
+                state.overlay.model.hoverConfirm(true)
+                try save("approval-long", AgentIsland(state: state, preview: .approval))
+                state.overlay.model.answerConfirm(false)
+                try save("pointer", LandingPointer().padding(22).background(P.surfaceSunken))
                 let heading = tr("## 导出检索结果", "## Export your search results")
                 let lines = (1...14).map { i in
                     tr("\(i). 核对第 \(i) 条记录的标题和来源，确认后再导出。", "\(i). Review the title and source of result \(i) before exporting.")
                 }
-                try save("long-answer", DrawShots.answer(([heading] + lines).joined(separator: "\n")))
-                try save("approval-hidden", DrawShots.decision(CGPoint(x: 628, y: 245), hidden: true))
-                try save("approval-left", DrawShots.decision(CGPoint(x: 0, y: 0), hidden: false))
+                state.answer = ([heading] + lines).joined(separator: "\n")
+                try save("screen-answer", DrawShots.answer(([heading] + lines.prefix(3)).joined(separator: "\n")))
+                try save("long-answer", AgentIsland(state: state, preview: .reply))
+                state.answer = nil
                 try save("stage", DemoStageView(card: DemoCard()).frame(width: 600, height: 360))
                 state.captureMode = .app
                 state.privateApp = tr("邮件", "Mail")
                 state.arkFrameReady = true
                 state.label = .waiting
-                state.barDetail = tr("已找到收件人，请确认是否发送。", "Recipient found. Review the draft before sending.")
-                try save("desktop", DesktopExample(state: state))
-                state.barDetail = ""
+                state.overlay.model.requestConfirm(id: "app", summary: prompt, countdown: 10)
+                try save("desktop", AgentIsland(state: state, preview: .approval))
+                state.overlay.model.answerConfirm(false)
             }
         } catch {
             print("Could not render the view catalog. \(error)")
@@ -160,90 +199,69 @@ enum CatalogRender {
     }
 }
 
-private struct PointerStates: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 25) {
-            ForEach([0, 4], id: \.self) { start in
-                HStack(spacing: 18) {
-                    ForEach(Array(BuddyState.allCases.dropFirst(start).prefix(4)), id: \.self) { state in
-                        VStack(spacing: 10) {
-                            GuidePointer(state: state, micLevel: 0.7, time: 0.4)
-                            ActivityBadge(state: state, text: state.localizedWord, time: 0.5, onStop: {})
-                        }.frame(width: 167)
-                    }
-                }
-            }
-        }.padding(28).background(P.surfaceSunken)
-    }
-}
-
-/// A composition of the real command controls and a synthetic draft. It
-/// appears only in the export catalog. None of these callbacks sends input.
-private struct DesktopExample: View {
-    @ObservedObject var state: AppState
-    @Environment(\.colorScheme) var scheme
+/// A printable handout from the same vector mark and type as the client.
+/// It contains only the gesture and its scope, no simulated model response.
+private struct PointingPoster: View {
+    @Environment(\.colorScheme) private var scheme
     private var dark: Bool { scheme == .dark }
+    private var paper: Color { dark ? P.midnight : Color(red: 0.982, green: 0.977, blue: 0.953) }
+    private var ink: Color { dark ? .white : P.midnight }
+    private var accent: Color { dark ? P.signal : P.brand }
+    private var chinese: Bool { SeedLanguage.chinese }
 
     var body: some View {
-        HStack(spacing: 47) {
-            VStack(spacing: 0) {
-                OrbitArtwork(size: 243).padding(.bottom, 25)
-                SeedWordmark(size: 38)
-                Text(tr("豆包 Seed 桌面助手", "Doubao Seed for desktop"))
-                    .font(.system(size: 16, weight: .medium)).foregroundStyle(P.ink2).padding(.top, 10)
-            }.frame(width: 339)
-            VStack(spacing: 22) {
-                ArkBar(state: state, hide: {}, settings: {})
-                    .compositingGroup().shadow(color: P.shadow, radius: 20, y: 10)
-                ZStack(alignment: .topLeading) {
-                    mail
-                    GuidePointer(state: .waiting, time: 0, breath: 0)
-                        .offset(x: 396, y: 98)
-                    DecisionBar(summary: tr("将会议纪要发送给林小满？", "Send the meeting notes to Lin?"),
-                                remaining: 3, total: 5, onApprove: { _ in }, onCancel: {})
-                        .frame(width: 522).offset(y: 145)
-                }.frame(width: 522, height: 216, alignment: .topLeading)
-            }.padding(.top, 9)
+        ZStack(alignment: .topLeading) {
+            paper
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    SeedMark(size: 40)
+                    Text("SeedDive").font(.system(size: 34, weight: .bold)).tracking(-1.3)
+                    Spacer()
+                    Text(tr("指到哪，问到哪。", "Point anywhere. Ask right there."))
+                        .font(.system(size: 24, weight: .medium))
+                }
+                Spacer()
+                Rectangle().fill(ink.opacity(0.3)).frame(height: 1)
+                HStack(spacing: 18) {
+                    Text(tr("指导模式", "Guide mode")).fontWeight(.bold)
+                    Text(tr("在同一画面上，指向第一处按住说话键，移到第二处松开。", "In one shared view, hold the talk key at A. Move to B and release."))
+                    Spacer()
+                    Text(tr("只指认，不点击。", "No clicks.")).foregroundStyle(accent).fontWeight(.semibold)
+                }
+                .font(.system(size: 20, weight: .regular)).padding(.top, 24)
+            }
+            .foregroundStyle(ink)
+            .padding(.horizontal, 70).padding(.top, 52).padding(.bottom, 48)
+            Group {
+                word(tr("这个", "This"), index: 0).position(x: 290, y: 281)
+                Text(tr("和", "vs.")).font(.system(size: 58, weight: .medium)).foregroundStyle(ink)
+                    .position(x: 620, y: 329)
+                word(tr("这个", "this"), index: 1).position(x: 924, y: 382)
+                Text(tr("差在哪？", "What’s the difference?"))
+                    .font(.system(size: chinese ? 89 : 67, weight: .semibold)).tracking(chinese ? -4 : -3.1)
+                    .foregroundStyle(ink).fixedSize().position(x: chinese ? 250 : 410, y: 551)
+            }
         }
-        .frame(width: 1040, height: 510)
-        .background {
-            LinearGradient(colors: [P.surfaceSunken, P.tint, P.surfaceSunken], startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [P.cyan.opacity(dark ? 0.11 : 0.09), .clear], center: .top, startRadius: 20, endRadius: 600)
-            RadialGradient(colors: [P.indigo.opacity(dark ? 0.17 : 0.10), .clear], center: .bottomLeading, startRadius: 2, endRadius: 720)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .frame(width: 1280, height: 768)
     }
 
-    private var mail: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                SeedMark(size: 18)
-                Text(tr("会议纪要", "Meeting notes")).font(T.headline)
-                Spacer()
-                Image(systemName: "paperclip").foregroundStyle(P.ink2)
-                Text(tr("1 份附件", "1 attachment")).font(T.callout).foregroundStyle(P.ink2)
-            }.padding(.horizontal, 18).frame(height: 42)
-            Rectangle().fill(P.hairline).frame(height: 1)
-            HStack(spacing: 13) {
-                Image(systemName: "person.fill").font(.system(size: 14)).foregroundStyle(P.accent)
-                    .frame(width: 36, height: 36).background(P.tint, in: Circle())
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tr("林小满", "Lin Xiaoman")).font(T.headline)
-                    Text(tr("请查收本周设计评审的会议纪要。", "Here are this week’s design review notes."))
-                        .font(T.callout).foregroundStyle(P.ink2)
+    private func word(_ text: String, index: Int) -> some View {
+        let color = index == 0 ? accent : ink
+        return Text(text).font(.system(size: chinese ? 216 : 210, weight: .heavy))
+            .tracking(chinese ? -12 : -11).fixedSize().foregroundStyle(color)
+            .overlay(alignment: .bottomTrailing) {
+                ZStack(alignment: .topLeading) {
+                    Circle().stroke(paper, lineWidth: 7).frame(width: 44, height: 44)
+                        .overlay(Circle().stroke(color, lineWidth: 3))
+                    Text(index == 0 ? "A" : "B").font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .foregroundStyle(paper).frame(width: 42, height: 42).background(color, in: Circle())
+                        .overlay(Circle().stroke(paper, lineWidth: 4))
+                        .offset(x: 37, y: -34)
+                    SeedWing(size: 105, monochrome: true).foregroundStyle(color)
+                        .offset(x: 39, y: 30)
                 }
-                Spacer(minLength: 4)
-                HStack(spacing: 7) {
-                    Image(systemName: "paperplane.fill").font(.system(size: 12))
-                    Text(tr("发送", "Send")).font(T.headline)
-                }
-                .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 34)
-                .background(P.primaryFill, in: RoundedRectangle(cornerRadius: 10))
-                .padding(4).overlay(RoundedRectangle(cornerRadius: 13).stroke(P.accent.opacity(0.74), lineWidth: 1.3))
+                .frame(width: 144, height: 144, alignment: .topLeading)
+                .offset(x: chinese ? 60 : 96, y: 84)
             }
-            .padding(.horizontal, 18).frame(height: 89)
-        }.foregroundStyle(P.ink)
-            .frame(width: 465, height: 132).seedSurface(radius: 18)
-            .compositingGroup().shadow(color: P.shadow, radius: 12, y: 6).offset(x: 29, y: 0)
     }
 }

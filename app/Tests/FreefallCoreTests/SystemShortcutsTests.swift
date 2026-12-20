@@ -106,6 +106,14 @@ final class MemoryDefaults: UserDefaults {
             #expect(fresh.settings.talk == SystemShortcuts.fallbackTalk)
             #expect(!fresh.moved)
             #expect(d.data(forKey: CompanionSettings.defaultsKey) == nil)  // still the default, not a saved choice
+            let next = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 2)
+            #expect(next.settings.talk == SystemShortcuts.fallbackTalk && !next.moved)
+            let one = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 1)
+            #expect(one.settings.talk == controlSpace)
+            var manual = next.settings
+            manual.talk = controlSpace
+            manual.save(to: d)
+            #expect(CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 2).settings.talk == controlSpace)
         }
     }
 

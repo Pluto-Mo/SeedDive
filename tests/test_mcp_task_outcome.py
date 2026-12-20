@@ -4,8 +4,8 @@ answer for another task (public #1159).
 #1164: a run that ends on a question to the user ("asked", #94) leaves the
 task "done", like a finished one, so an MCP client could not tell "SeedDive
 needs your answer" from "SeedDive finished". The MCP read paths now add an
-`outcome`; state, notes and ids are unchanged, and the app's task.updated
-schema stays as it is.
+`outcome`; state, notes and ids are unchanged, and the app receives only
+an optional needs_input flag for questions.
 
 #1159 / public #1178 review (Theskr142): TaskStore.add made the active task
 queued before asking for the new id, so an id that failed left it queued in
@@ -40,13 +40,18 @@ def finish(session, task, status, summary):
 def with_session(body):
     async def run():
         session = Session(Config())
-        session.emit = AsyncMock()
+        session.ws = AsyncMock()
         try:
             await body(session)
         finally:
             await session.close()
 
     asyncio.run(run())
+
+
+def task_updates(session):
+    events = (json.loads(call.args[0]) for call in session.ws.send.await_args_list)
+    return [event["data"] for event in events if event["type"] == "task.updated"]
 
 
 @pytest.mark.parametrize(
@@ -64,8 +69,13 @@ def test_the_mcp_status_says_how_a_task_ended(status, summary, outcome, state):
         await finish(session, task, status, summary)
         for got in (await session.call("task_status", id=task.id), (await session.call("tasks"))[0]):
             assert got["outcome"] == outcome and got["state"] == state and got["task_id"] == task.id
-        # The app's task.updated is unchanged: no outcome there.
-        assert "outcome" not in session.describe(session.tasks.get(task.id))
+            assert "needs_input" not in got
+        update = task_updates(session)[-1]
+        assert update["state"] == state and "outcome" not in update
+        if status == "asked":
+            assert update["needs_input"] is True
+        else:
+            assert "needs_input" not in update
 
     with_session(body)
 
@@ -87,8 +97,10 @@ def test_the_user_closing_an_asked_task_ends_needs_input(event):
         session.current = task.id
         await finish(session, task, "asked", "Which folder?")
         assert (await session.call("task_status", id=task.id))["outcome"] == "needs_input"
+        session.ws.send.reset_mock()
         session.current = None
         await session.receive(json.dumps({"type": event, "data": {"task_id": task.id}}))
+        assert "needs_input" not in task_updates(session)[-1]
         expected = "completed" if event == "task.finish" else "stopped"
         assert (await session.call("task_status", id=task.id))["outcome"] == expected
 

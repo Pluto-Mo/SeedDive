@@ -37,6 +37,16 @@ import Testing
         let t = try env.payload(TaskUpdated.self)
         #expect(t.task_id == "3")
         #expect(t.notes == ["one"])
+        #expect(t.needs_input == nil)
+        #expect(try JSONValue.from(t)["needs_input"] == nil)
+    }
+
+    @Test func taskUpdatedPreservesQuestionOnDone() throws {
+        let env = try Envelope.decode(#"{"type":"task.updated","id":"e","ts":1,"data":{"task_id":3,"state":"done","title":"Search","needs_input":true}}"#)
+        let task = try env.payload(TaskUpdated.self)
+        #expect(task.needs_input == true)
+        #expect(task == TaskUpdated(taskID: "3", state: "done", title: "Search", needsInput: true))
+        #expect(try JSONValue.from(task)["needs_input"] == .bool(true))
     }
 
     @Test func nackAndResultsEncode() throws {

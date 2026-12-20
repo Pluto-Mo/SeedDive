@@ -87,7 +87,7 @@ enum DrawMetrics {
     }
 
     static func answerEstimate(_ text: String) -> CGSize {
-        let t = textSize(text, font: NSFont.systemFont(ofSize: 14), width: answerWidth - 36)
+        let t = textSize(text, font: NSFont.systemFont(ofSize: 14), width: answerWidth - 32)
         return CGSize(width: answerWidth, height: min(answerMaxHeight, t.height + 76 + 12 * CGFloat(text.filter { $0 == "\n" }.count)))
     }
 
@@ -302,11 +302,8 @@ enum DrawRenderer {
     static func pill(_ text: String, icon: String?, at anchor: CGPoint, color: Color, bounds: CGRect?, in c: inout GraphicsContext) {
         guard !text.isEmpty else { return }
         let r = DrawMetrics.labelRect(text, icon: icon, at: anchor, in: bounds)
-        let shape = Path(roundedRect: r, cornerRadius: 9)
-        c.drawLayer { layer in
-            layer.addFilter(.shadow(color: Theme.Palette.shadow, radius: 6, y: 2))
-            layer.fill(shape, with: .color(Theme.Palette.surface))
-        }
+        let shape = Path(roundedRect: r, cornerRadius: 8)
+        c.fill(shape, with: .color(Theme.Palette.surface))
         c.stroke(shape, with: .color(Theme.Palette.hairlineStrong), lineWidth: 1)
         var x = r.minX + 9
         mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: color, ink: .white, in: &c)
@@ -341,17 +338,13 @@ enum DrawRenderer {
 
     static func badge(_ item: DrawItem, in c: inout GraphicsContext, progress k: Double, reduce: Bool, bounds: CGRect? = nil) {
         let p = item.place.anchor
-        // A small pop: 0.6 -> 1.08 -> 1.
-        let s = reduce ? 1 : (k < 0.7 ? 0.6 + 0.48 * k / 0.7 : 1.08 - 0.08 * (k - 0.7) / 0.3)
+        let s = reduce ? 1 : 0.92 + 0.08 * k
         let d = DrawMetrics.badge * s
         let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
-        c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.3), radius: 4, y: 2))
-            l.fill(Path(roundedRect: r, cornerRadius: 8 * s), with: .color(Theme.Palette.brand))
-        }
+        c.fill(Path(roundedRect: r, cornerRadius: 8 * s), with: .color(Theme.Palette.brand))
         c.stroke(Path(roundedRect: r, cornerRadius: 8 * s), with: .color(.white), lineWidth: 2.5)
         c.stroke(Path(roundedRect: r.insetBy(dx: -1.7, dy: -1.7), cornerRadius: 9 * s), with: .color(item.color), lineWidth: 1)
-        let n = c.resolve(Text("\(item.spec.step ?? 1)").font(.system(size: 13 * s, weight: .bold, design: .rounded)).foregroundColor(.white))
+        let n = c.resolve(Text("\(item.spec.step ?? 1)").font(.system(size: 13 * s, weight: .semibold)).foregroundColor(.white))
         c.draw(n, at: p)
         if let label = item.spec.text, !label.isEmpty, k > 0.5 {
             var a = DrawMetrics.labelAnchor(for: item, bounds: bounds)
@@ -361,10 +354,7 @@ enum DrawRenderer {
     }
 
     static func closeButton(_ r: CGRect, in c: inout GraphicsContext) {
-        c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.3), radius: 3, y: 1))
-            l.fill(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.Palette.surface))
-        }
+        c.fill(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.Palette.surface))
         c.stroke(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.Palette.hairlineStrong), lineWidth: 1)
         var x = Path()
         let i = r.insetBy(dx: 5.5, dy: 5.5)
@@ -408,9 +398,9 @@ struct CardButton: View {
             if let title { Text(title).font(Theme.Typography.caption) }
         }
         .foregroundStyle(hover ? Theme.Palette.accent : Theme.Palette.ink2)
-        .padding(.horizontal, title == nil ? 8 : 10)
-        .frame(height: 27)
-        .background(hover ? Theme.Palette.tint : Theme.Palette.quiet, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+        .frame(minWidth: title == nil ? 32 : 76, minHeight: 32)
+        .background(hover ? Theme.Palette.tint : Color.clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(perform: action)
@@ -443,12 +433,10 @@ struct NoteCard: View {
         .accessibilityLabel(tr("SeedDive 备注，\(text)", "SeedDive note, \(text)"))
         .padding(.horizontal, 14).padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .layeredPanel(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .layeredPanel(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
-/// The written answer: headings, steps, lists and code; scrolls when long;
-/// Copy and close at the top. A click on the card dismisses it.
 private struct OfflineDrawing: EnvironmentKey {
     static let defaultValue = false
 }
@@ -460,6 +448,7 @@ extension EnvironmentValues {
     }
 }
 
+/// Keep the answer open while reading, scrolling or copying. Close explicitly or with Esc.
 struct AnswerCard: View {
     @Environment(\.offlineDrawing) private var offline
     let text: String
@@ -470,8 +459,8 @@ struct AnswerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                SeedWordmark(size: 15)
+            HStack(spacing: 4) {
+                SeedWordmark(size: 13)
                 if let icon { Image(systemName: icon).foregroundStyle(accent).font(Theme.Typography.label) }
                 Spacer()
                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
@@ -482,43 +471,46 @@ struct AnswerCard: View {
                 }
                 CardButton(title: nil, symbol: "xmark", help: tr("关闭回答（Esc）", "Dismiss the answer (Esc)"), action: onClose)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            Rectangle().fill(Theme.Palette.hairline).frame(height: 1).padding(.horizontal, 14)
+            .padding(.leading, 16).padding(.trailing, 8)
+            .frame(height: 47)
+            Rectangle().fill(Theme.Palette.hairline).frame(height: 1).padding(.horizontal, 16)
             ViewThatFits(in: .vertical) {
                 blocks
                 if offline {
-                    // ImageRenderer omits AppKit scrollers. Show the same first
-                    // viewport, including a bottom fade for the unseen content.
+                    // ImageRenderer omits AppKit scrollers. Clip to the first viewport.
                     blocks.fixedSize(horizontal: false, vertical: true)
                         .frame(height: DrawMetrics.answerMaxHeight - 48, alignment: .top).clipped()
-                        .overlay(alignment: .bottom) {
-                            LinearGradient(colors: [Theme.Palette.surface.opacity(0), Theme.Palette.surface],
-                                           startPoint: .top, endPoint: .bottom).frame(height: 34)
-                        }
                 } else { ScrollView(.vertical) { blocks } }
             }
             .frame(maxHeight: DrawMetrics.answerMaxHeight - 48)
         }
         .frame(width: DrawMetrics.answerWidth, alignment: .leading)
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
-        .layeredPanel(RoundedRectangle(cornerRadius: Theme.Radius.bubble, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .layeredPanel(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture(perform: onClose)
         // Belt and braces with attributed(): no URL ever opens from the card.
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tr("SeedDive 的回答", "SeedDive’s answer"))
     }
 
-    var blocks: some View {
+    var blocks: some View { AnswerBody(text).padding(16) }
+
+    static func attributed(_ s: String) -> AttributedString { AnswerBody.attributed(s) }
+}
+
+/// Read-only text shared by the desktop client and the standalone overlay.
+public struct AnswerBody: View {
+    private let text: String
+    public init(_ text: String) { self.text = text }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(AnswerBlock.parse(text).enumerated()), id: \.offset) { _, b in block(b) }
         }
-        .lineSpacing(3)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 15)
+        .lineSpacing(4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { _ in .discarded })
     }
 
     func inline(_ s: String) -> Text { Text(Self.attributed(s)) }
@@ -542,21 +534,21 @@ struct AnswerCard: View {
         case .paragraph(let t):
             inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
         case .bullet(let t):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.accent).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("•").font(.system(size: 14)).foregroundStyle(Theme.Palette.accent).frame(width: 12)
                 inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
             }
         case .numbered(let n, let t):
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text("\(n)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.Palette.accent)
-                    .frame(width: 20, height: 20).background(Theme.Palette.tint, in: RoundedRectangle(cornerRadius: 6))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(n).").font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.Palette.accent).frame(minWidth: 20, alignment: .trailing)
                 inline(t).font(.system(size: 14)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
             }
         case .code(let t):
             Text(t).font(Theme.Typography.mono).foregroundStyle(Theme.Palette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.Palette.surfaceSunken))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.Palette.surfaceSunken))
         case .rule:
             Rectangle().fill(Theme.Palette.hairline).frame(height: 1)
         }

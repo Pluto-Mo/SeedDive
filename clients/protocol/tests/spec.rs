@@ -50,7 +50,9 @@ fn same(a: &Value, b: &Value) -> bool {
 
 fn resolve<'a>(spec: &'a Value, schema: &'a Value) -> &'a Value {
     match schema.get("$ref").and_then(Value::as_str) {
-        Some(r) => &spec["$defs"][r.trim_start_matches("#/$defs/")],
+        Some(r) => spec
+            .pointer(r.strip_prefix('#').expect("local schema reference"))
+            .unwrap_or_else(|| panic!("unresolved reference {r}")),
         None => schema,
     }
 }
@@ -59,6 +61,9 @@ fn resolve<'a>(spec: &'a Value, schema: &'a Value) -> &'a Value {
 /// first non-null type, arrays at their minimum length (at least one item).
 fn full(spec: &Value, schema: &Value) -> Value {
     let s = resolve(spec, schema);
+    if let Some(value) = s.get("const") {
+        return value.clone();
+    }
     if let Some(e) = s.get("enum").and_then(Value::as_array) {
         return e[0].clone();
     }
@@ -163,6 +168,8 @@ fn client_payloads_round_trip_with_every_field() {
     let s = spec();
     check::<SessionCreate>(&s, "SessionCreate");
     check::<Display>(&s, "Display");
+    check::<GuidePoints>(&s, "GuidePoints");
+    check::<InputAudioEnd>(&s, "InputAudioEnd");
     check::<InputTextAppend>(&s, "InputTextAppend");
     check::<Empty>(&s, "Empty");
     check::<CommandResults>(&s, "CommandResults");

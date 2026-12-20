@@ -7,6 +7,7 @@ import Testing
 
 // MARK: - Contrast (WCAG 2.1 AA)
 
+@MainActor
 @Test func onboardingTextMeetsAAContrastInLightAndDark() {
     #expect(abs(SetupTheme.contrast(0x000000, 0xFFFFFF) - 21) < 0.01)
     for p in SetupTheme.textPairs {
@@ -17,8 +18,9 @@ import Testing
     }
 }
 
+@MainActor
 @Test func heroTextAndControlsStandOut() {
-    // The welcome's words sit on the sky; every stop of it passes AA.
+    // Check the text on the setup index in each appearance.
     for stop in SetupTheme.skyLight { #expect(SetupTheme.contrast(SetupTheme.heroInkHex.light, stop) >= 4.5) }
     for stop in SetupTheme.skyDark { #expect(SetupTheme.contrast(SetupTheme.heroInkHex.dark, stop) >= 4.5) }
     // Buttons and selected borders against the page: 3:1 for non-text (WCAG 1.4.11).
@@ -77,31 +79,57 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
-    .agent: ["第 1 步，共 3 步，模型与共享", "选择你的模型", "先试一次向下滚动", "本机账号", "使用 ChatGPT", "重新检测",
-             "其他模型", "使用离线体验模型", "跳过", "继续"],
-    .share: ["第 1 步，共 3 步，模型与共享，共享范围", "选择共享范围", "SeedDive 会把所选画面",
-             "共享: 整个屏幕", "共享: 仅一个应用", "返回", "我已了解"],
-    .permissions: ["第 2 步，共 3 步，系统权限", "按需开启系统权限", "辅助功能，已授权", "屏幕录制，未授权",
-                   "麦克风，未授权", "返回", "继续"],
-    .voice: ["第 3 步，共 3 步，语音偏好", "选一种说话方式", "说话。", "语音转文字", "下载 Parakeet v3",
-             "云端转写", "朗读回复", "朗读方式: 本机系统语音", "朗读方式: OpenAI", "试听", "跳过", "继续"],
-    .practice: ["可选择练习", "试试第一条指令", "开始演示", "练习，", "在我的屏幕上预演", "操作模式: 后台",
-                "操作模式: 只做指导", "连按两次退出键，停止所有操作", "需先确认", "从任意应用打开指令面板",
-                "登录时启动 SeedDive", "记住最近的任务", "返回", "完成设置"],
+    .agent: ["第 1 步，共 2 步，模型与密钥", "本机账号", "使用 ChatGPT", "重新检测", "其他模型", "使用离线演示模型", "继续"],
+    .share: ["第 2 步，共 2 步，权限与共享范围", "SeedDive 会把所选画面", "共享: 整个屏幕", "共享: 仅一个应用",
+             "辅助功能，已授权", "屏幕录制，未授权", "麦克风，未授权", "返回", "同意并完成"],
 ] : [
-    .agent: ["Step 1 of 3: Agent", "Pick your agent", "See it work first: try scroll down", "Signed in on this Mac", "Use ChatGPT", "Check again",
-             "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
-    .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "SeedDive sends your screen",
-             "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Step 2 of 3: Permissions", "Let SeedDive see, hear and act", "Accessibility: ", "Screen Recording: ",
-                   "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
-             "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
-             "Play a test reply", "Skip", "Continue"],
-    .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
-                "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open SeedDive from any app",
-                "Open SeedDive at login", "Remember my recent tasks", "Back", "Done"],
+    .agent: ["Step 1 of 2: Model & API key", "Signed in on this Mac", "Use ChatGPT", "Check again",
+             "Configure manually", "Use offline demo model", "Continue"],
+    .share: ["Step 2 of 2: Permissions & sharing", "SeedDive sends your screen",
+             "Share: Whole screen", "Share: Private mode: one app", "Accessibility: allowed",
+             "Screen Recording: not allowed yet", "Microphone: not allowed yet", "Back", "Agree and finish"],
 ]
+
+@MainActor
+@Test func privateSharingNeedsAnAppAndTalkHintUsesTheConfiguredShortcut() {
+    let state = onboardingState()
+    state.keyIsSaved = { _ in true }
+    state.captureMode = .app
+    state.privateApp = ""
+    state.companion.talk = .defaultOpen
+    let view = OnboardingView(state: state, flow: .walked(to: .permissions), previewGrants: [false, false, false])
+    #expect(!view.primaryEnabled)
+    state.privateApp = "Safari"
+    #expect(view.primaryEnabled)
+    #expect(view.talkHint.contains(Shortcut.defaultOpen.display))
+    state.shortcutNote = "Unavailable"
+    #expect(view.talkHint == "Unavailable")
+}
+
+@MainActor
+@Test func pointingExampleRequiresUsableSetupAndNeverReplacesAConflict() {
+    let state = onboardingState()
+    state.keyIsSaved = { _ in true }
+    func page(_ grants: [Bool]) -> OnboardingView {
+        OnboardingView(state: state, flow: .walked(to: .share), previewGrants: grants)
+    }
+    for missing in 0..<3 {
+        #expect(!page((0..<3).map { $0 != missing }).showPointingExample)
+    }
+    let ready = page([true, true, true])
+    #expect(ready.showPointingExample)
+    #expect(ready.footerNote == nil)
+    state.shortcutNote = "Unavailable"
+    #expect(!ready.showPointingExample)
+    #expect(ready.footerNote == "Unavailable")
+    state.shortcutNote = nil
+    state.captureMode = .app
+    state.privateApp = ""
+    #expect(!ready.showPointingExample)
+    state.captureMode = .screen
+    state.provider = "Demo"
+    #expect(!ready.showPointingExample)
+}
 
 @MainActor
 @Test func doubaoIsAvailableDuringManualSetup() async {
@@ -125,7 +153,7 @@ let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
         let entries = await spoken(step, state)
         let labels = entries.map(\.label)
         #expect(entries.contains { $0.control }, "\(step.name): no controls")
-        for want in expectedLabels[step] ?? [] {
+        for want in expectedLabels[step == .agent ? .agent : .share] ?? [] {
             #expect(labels.contains { $0.contains(want) }, "\(step.name): nothing labelled \"\(want)\"")
         }
         for e in entries {
@@ -140,8 +168,7 @@ let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
     let state = onboardingState()
     for step in OnboardingStep.allCases {
         let offersSkip = await spoken(step, state).contains { $0.control && $0.label == tr("跳过", "Skip") }
-        #expect(offersSkip == OnboardingFlow.walked(to: step).canSkip, "\(step.name)")
-        if step == .share || step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
+        #expect(!offersSkip, "\(step.name) offers Skip")
     }
 }
 
@@ -153,12 +180,12 @@ let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
 }
 
 @MainActor
-@Test func theAgentPageOffersSignedInAccountsBeforeManualSetup() async {
+@Test func theAgentPageKeepsTheSelectedKeyVisibleAlongsideAccountOptions() async {
     let state = onboardingState()
     var labels = await spoken(.agent, state).map(\.label)
     #expect(labels.contains(tr("使用 ChatGPT", "Use ChatGPT")) && labels.contains(tr("其他模型", "Configure manually")))
-    // Folded while an account is signed in and no key is saved: no key field yet.
-    #expect(!labels.contains(tr("OpenAI API 密钥", "OpenAI API key")))
+    // The selected provider's key must be reachable even with an alternative account.
+    #expect(labels.contains(tr("OpenAI API 密钥", "OpenAI API key")))
     // Nothing signed in: the manual setup is open, with the checked key field.
     state.agentAccounts = [.codex: .signedOut, .claude: .missing, .antigravity: .timedOut]
     labels = await spoken(.agent, state).map(\.label)
@@ -170,4 +197,47 @@ let expectedLabels: [OnboardingStep: [String]] = SeedLanguage.chinese ? [
     labels = await spoken(.agent, state).map(\.label)
     #expect(labels.contains(tr("配置 Anthropic", "Add Anthropic key")))
     #expect(!labels.contains { $0.hasPrefix(tr("使用 Claude", "Use Claude")) })
+}
+
+@MainActor
+@Test func setupFinishAcceptsOnlyAValidScopeAndClearsResume() {
+    let state = onboardingState()
+    state.consent = Disclosure.Consent()
+    state.onboarded = false
+    state.onboardingResumeStep = "permissions"
+    state.captureMode = .app
+    state.privateApp = ""
+    var finished = 0
+    let view = OnboardingView(state: state, flow: .walked(to: .share), previewGrants: [false, false, false]) {
+        finished += 1
+    }
+    view.primary()
+    #expect(!state.disclosureAccepted && !state.onboarded && finished == 0)
+    state.privateApp = "Safari"
+    view.primary()
+    #expect(!state.disclosureAccepted && !state.onboarded && finished == 0)
+    state.keyIsSaved = { _ in true }
+    view.primary()
+    #expect(state.disclosureAccepted && state.onboarded && finished == 1)
+    #expect(state.onboardingResumeStep == nil)
+    #expect(state.session == nil && !state.brain.running)
+}
+
+@MainActor
+@Test func setupNeedsTheSelectedProvidersCredential() {
+    let state = onboardingState()
+    state.provider = Doubao.name
+    let view = OnboardingView(state: state)
+    #expect(!view.primaryEnabled && view.footerNote != nil)
+    state.keyIsSaved = { $0 == Doubao.key }
+    #expect(view.primaryEnabled)
+    state.provider = "OpenAI"
+    #expect(!view.primaryEnabled)
+    state.provider = ChatGPTPlan.providerName
+    state.chatgptSignIn = .missing
+    #expect(!view.primaryEnabled)
+    state.chatgptSignIn = .chatgpt
+    #expect(view.primaryEnabled)
+    state.provider = "Demo"
+    #expect(view.primaryEnabled)
 }

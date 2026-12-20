@@ -3,47 +3,39 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Onboarding look: big type, few colours, every text pair at least WCAG AA
-/// (4.5:1) in light and dark. The colours are hex pairs so the contrast test
-/// can check the exact values drawn.
+/// Resolve the same shared colors the views draw for contrast checks.
+@MainActor
 enum SetupTheme {
-    struct Pair: Equatable { let light: UInt32, dark: UInt32 }
+    struct Pair: Equatable {
+        let light: UInt32
+        let dark: UInt32
 
-    // Text and surfaces
-    static let inkHex = Pair(light: 0x182139, dark: 0xF3F6FF)
-    static let ink2Hex = Pair(light: 0x485977, dark: 0xB7C5E0)
-    static let surfaceHex = Pair(light: 0xFFFFFF, dark: 0x101729)
-    static let cardHex = Pair(light: 0xF5F8FF, dark: 0x161E31)
-    static let cardOnHex = Pair(light: 0xEAF1FF, dark: 0x223254)
-    /// Buttons and the selected border. White text on it passes AA in both modes.
-    static let actionHex = Pair(light: 0x2253E5, dark: 0x3F60E5)
-    static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
-    /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0x153EC6, dark: 0x99BBFF)
-    /// Granted.
-    static let okHex = Pair(light: 0x00745F, dark: 0x4ADFC6)
-    static let lineHex = Pair(light: 0xDCE4F2, dark: 0x324360)
-    /// Hero text on the sky band.
-    static let heroInkHex = Pair(light: 0x182139, dark: 0xF3F6FF)
-
-    static func color(_ p: Pair) -> Color {
-        Color(nsColor: NSColor(name: nil) { app in
-            let dark = app.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            return NSColor(hex: dark ? p.dark : p.light)
-        })
+        init(_ color: Color) {
+            func hex(_ scheme: ColorScheme) -> UInt32 {
+                var environment = EnvironmentValues()
+                environment.colorScheme = scheme
+                let rgb = color.resolve(in: environment)
+                func byte(_ value: Float) -> UInt32 {
+                    UInt32((min(1, max(0, value)) * 255).rounded())
+                }
+                return byte(rgb.red) << 16 | byte(rgb.green) << 8 | byte(rgb.blue)
+            }
+            light = hex(.light)
+            dark = hex(.dark)
+        }
     }
 
-    static let ink = color(inkHex)
-    static let ink2 = color(ink2Hex)
-    static let surface = color(surfaceHex)
-    static let card = color(cardHex)
-    static let cardOn = color(cardOnHex)
-    static let action = color(actionHex)
-    static let actionText = color(actionTextHex)
-    static let accentText = color(accentTextHex)
-    static let ok = color(okHex)
-    static let line = color(lineHex)
-    static let heroInk = color(heroInkHex)
+    static let inkHex = Pair(P.ink)
+    static let ink2Hex = Pair(P.ink2)
+    static let surfaceHex = Pair(P.surface)
+    static let cardHex = Pair(P.surfaceSunken)
+    static let cardOnHex = Pair(P.tint)
+    static let action = Color(.sRGB, red: 0, green: 121.0 / 255, blue: 148.0 / 255)
+    static let actionHex = Pair(action)
+    static let actionTextHex = Pair(.white)
+    static let accentTextHex = Pair(P.accent)
+    static let okHex = Pair(P.success)
+    static let heroInkHex = inkHex
 
     /// Text drawn on a background; the contrast test walks this list.
     static let textPairs: [(name: String, text: Pair, on: Pair)] = [
@@ -56,15 +48,9 @@ enum SetupTheme {
         ("button text", actionTextHex, actionHex),
     ]
 
-    /// The sky band: day in light mode, dusk in dark mode. Hero text sits on
-    /// its lightest (light) or darkest (dark) stop; both are checked.
-    static let skyLight: [UInt32] = [0xF3F8FF, 0xE4EFFF, 0xE3ECFF, 0xF3F4FF]
-    static let skyDark: [UInt32] = [0x16243D, 0x1B2E53, 0x1C2C52, 0x121A31]
-
-    static func sky(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
-                       startPoint: .top, endPoint: .bottom)
-    }
+    // Flat index background, also checked by the existing contrast tests.
+    static let skyLight = [cardHex.light]
+    static let skyDark = [cardHex.dark]
 
     // MARK: - WCAG
 
@@ -79,13 +65,6 @@ enum SetupTheme {
     static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
         let la = luminance(a), lb = luminance(b)
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-}
-
-extension NSColor {
-    convenience init(hex: UInt32) {
-        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                  blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 }
 
@@ -118,18 +97,6 @@ extension View {
 
 // MARK: - Buttons
 
-struct SetupPrimaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SeedPrimaryButton(large: true).makeBody(configuration: configuration)
-    }
-}
-
-struct SetupSecondaryButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SeedSecondaryButton().makeBody(configuration: configuration)
-    }
-}
-
 struct SetupTextButton: ButtonStyle {
     var accent = false
     func makeBody(configuration: Configuration) -> some View {
@@ -138,30 +105,42 @@ struct SetupTextButton: ButtonStyle {
     }
 }
 
+struct SetupPrimaryButton: ButtonStyle {
+    var large = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: large ? 14 : 13, weight: .semibold))
+            .padding(.horizontal, large ? 20 : 14).frame(minHeight: large ? 40 : 34)
+            .foregroundStyle(.white)
+            .background(SetupTheme.action, in: RoundedRectangle(cornerRadius: large ? 10 : 8))
+            .brightness(configuration.isPressed ? -0.1 : 0)
+            .opacity(enabled ? 1 : 0.46)
+            .contentShape(Rectangle())
+    }
+}
+
 struct SetupChoice: View {
-    let icon: String
     let title: String
     let line: String
-    var footnote: String?
     let selected: Bool
     var enabled = true
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 13) {
-                SeedMark(size: 30).padding(6).background(P.surface, in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 12) {
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.system(size: 15,weight:.semibold)).foregroundStyle(P.ink)
                     Text(line).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal:false,vertical:true)
-                    if let footnote { Text(footnote).font(T.caption).foregroundStyle(P.ink2) }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 19)).foregroundStyle(selected ? P.accent : P.ink3)
             }
-            .padding(14)
-            .background(selected ? P.tint : P.surfaceSunken, in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(selected ? P.accent : P.hairline, lineWidth: selected ? 1.35 : 0.8))
+            .padding(12)
+            .background(selected ? P.tint : P.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? P.accent : P.hairline, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled)
@@ -203,8 +182,8 @@ struct SetupSegments<V: Hashable>: View {
             }
             .foregroundStyle(on ? P.accent : P.ink)
             .padding(.horizontal, 5).frame(maxWidth: .infinity, minHeight: 32)
-            .background(on ? P.tint : P.surface, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(on ? P.accent : P.hairline, lineWidth: on ? 1.2 : 0.8))
+            .background(on ? P.tint : P.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? P.accent : P.hairline, lineWidth: on ? 1.2 : 0.8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

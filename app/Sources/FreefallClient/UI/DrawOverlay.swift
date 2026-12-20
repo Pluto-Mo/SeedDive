@@ -24,6 +24,12 @@ public final class DrawingStore: ObservableObject {
     /// Add a drawing. Throws `draw_limit` (too many kept or on screen) or `draw_paused`.
     public func add(_ item: DrawItem, element: AXNode? = nil) throws {
         if paused { throw DrawError.limit("draw_paused: the user turned drawing off") }
+        // Unanchored replies share the same reading position. Keep named
+        // answers, anchored cards and all other ink independently editable.
+        if item.isReadingAnswer, let old = items.first(where: { $0.isReadingAnswer }) {
+            board.dismiss(id: old.id)
+            forget(old.id)
+        }
         let evicted = try board.add(item)
         for id in evicted { forget(id) }
         if let element { elements[item.id] = element }
@@ -460,12 +466,17 @@ struct DrawLayerView: View {
 
     func touches(_ it: DrawItem) -> Bool {
         if it.isCard {
-            // A card belongs to the display of its anchor (or the pointer's, for an answer without one).
-            let p = it.spec.shape == .answer && it.spec.nums.isEmpty && it.spec.element == nil ? Displays.pointer : it.place.anchor
+            let p = it.place.anchor
             return bounds.contains(p) || (OverlayGeometry.display(for: p, in: Displays.all()).map {
                 OverlayGeometry.frame(of: $0) == bounds } ?? false)
         }
         return bounds.intersects(it.place.rect.insetBy(dx: -40, dy: -40)) || bounds.contains(it.place.anchor)
+    }
+}
+
+private extension DrawItem {
+    var isReadingAnswer: Bool {
+        spec.shape == .answer && spec.nums.isEmpty && spec.element == nil && name == nil
     }
 }
 

@@ -5,8 +5,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// SeedDive: menu-bar app. The Drop lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// SeedDive hosts one on-demand desktop surface and secondary utility windows.
 //
 //   SeedDive.app                      normal launch
 //   FreefallApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
@@ -18,17 +17,15 @@ import SwiftUI
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
     var statusItem: NSStatusItem?
-    let popover = NSPopover()
+    private lazy var island = IslandSession(state: state)
+    private lazy var islandPanel = IslandPanel(session: island)
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
-    /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
-    var commandPanel: NSPanel?
-    var arkPanel: ArkPanel?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/freefall/update.py): nothing is asked until the user clicks
     /// tr("检查更新…", "Check for Updates…") or turns on the daily check.
@@ -71,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let u = UpdateController(state: state)
         u.changed = { [weak self] in self?.refreshUpdateItem() }
         state.openUpdate = { [weak self, weak u] in
-            self?.popover.performClose(nil)
+            self?.island.send(.dismiss)
             u?.menuAction()
         }
         updates = u
@@ -80,14 +77,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = StatusIcon.image(running: false)
         item.button?.target = self
-        item.button?.action = #selector(togglePopover)
+        item.button?.action = #selector(toggleIsland)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.setAccessibilityLabel("SeedDive")
         statusItem = item
 
-        popover.behavior = .transient
-        popover.delegate = self
-
+        _ = islandPanel
+        state.overlay.islandMode = true
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
@@ -100,24 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.show("disclosure")
         }
 
-        state.releaseCommandFocus = { [weak self] in
-            guard let self else { return }
-            if self.popover.isShown { self.popover.performClose(nil) }
-            self.arkPanel?.finishEditing()
-        }
+        state.releaseCommandFocus = { [weak self] in self?.islandPanel.finishEditing() }
         state.showSettings = { [weak self] pane in
             self?.state.settingsPane = pane
             self?.show("settings")
         }
-        state.showBar = { [weak self] in
-            guard let self, self.state.usesArk && self.state.onboarded && self.state.disclosureAccepted else { return }
-            if self.arkPanel == nil {
-                self.arkPanel = ArkPanel(state: self.state, hide: { [weak self] in self?.state.minimizeBar() },
-                                         settings: { [weak self] in self?.show("settings") })
-            }
-            self.arkPanel?.present()
-        }
-        state.hideBar = { [weak self] in self?.arkPanel?.orderOut(nil) }
+        state.showHistory = { [weak self] in self?.show("history") }
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
@@ -134,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
                 self.state.connect()
+                if !self.state.defaults.bool(forKey: "islandIntroduced") { self.showInvitation() }
             }
         }
     }
@@ -154,146 +139,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
-    /// The command box: the popover under the menu-bar icon when the icon is
-    /// on screen and clear of the notch, else a floating window (CommandBox).
+    private func showInvitation() {
+        state.defaults.set(true, forKey: "islandIntroduced")
+        island.invite()
+    }
+
     func openCommandBox() {
-        NSApp.activate(ignoringOtherApps: true)
-        showCommandBox()
-    }
-
-    /// The menu-bar click and the open shortcut both come here. The popover
-    /// is sized for the screen of the icon before it is shown, and checked
-    /// once shown: if any of it is outside that screen's visible frame
-    /// (under the menu bar, behind the notch, past an edge), the floating
-    /// window opens on that screen instead (public #1007, #854).
-    func showCommandBox() {
-        guard !popover.isShown else { return }
-        if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
-            p.makeKeyAndOrderFront(nil)
-            return
-        }
-        guard commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
-            showCommandPanel()
-            return
-        }
-        commandPanel?.close()
-        popover.contentViewController = commandView(on: screen).makeController()
-        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-    }
-
-    func commandView(on screen: NSScreen) -> PopoverView {
-        PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
-                    openHistory: { [weak self] in self?.show("history") },
-                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
-    }
-
-    /// Watches the shown popover's window; AppKit can move or grow it after
-    /// it opens (the opening animation, content that grows).
-    private var popoverWatch: [NSObjectProtocol] = []
-
-    func popoverDidShow(_ notification: Notification) {
-        guard let w = popover.contentViewController?.view.window else { return }
-        let check: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.keepPopoverOnScreen() }
-        }
-        popoverWatch = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
-            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main, using: check)
-        }
-        keepPopoverOnScreen()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        popoverWatch.forEach(NotificationCenter.default.removeObserver)
-        popoverWatch = []
-    }
-
-    /// The popover's content (the box under its arrow) must lie inside the
-    /// visible frame of its screen; otherwise it gives way to the floating
-    /// window there, which is always placed inside it.
-    func keepPopoverOnScreen() {
-        guard popover.isShown, let v = popover.contentViewController?.view, let w = v.window,
-              let screen = w.screen ?? statusItem?.button?.window?.screen else { return }
-        let content = w.convertToScreen(v.convert(v.bounds, to: nil))
-        if CommandBox.fits(content, in: screen.visibleFrame) { return }
-        popover.performClose(nil)
-        showCommandPanel(on: screen)
+        guard state.onboarded else { show("onboarding"); return }
+        island.send(.invoke)
     }
 
     /// macOS acts on this shortcut itself: an input-source shortcut
     /// (symbolic hotkeys 60 and 61) with more than one keyboard input source.
     func systemHolds(_ s: Shortcut) -> Bool {
         SystemShortcuts.holds(s, symbolicHotKeys: AppState.symbolicHotKeys, keyboardSources: AppState.keyboardSources)
-    }
-
-    var commandBoxPresentation: CommandBox.Presentation {
-        guard let b = statusItem?.button, let w = b.window else { return .floating }
-        let frame = w.convertToScreen(b.convert(b.bounds, to: nil))
-        let screen = w.screen
-        let notch = screen.flatMap { CommandBox.notch(leftArea: $0.auxiliaryTopLeftArea, rightArea: $0.auxiliaryTopRightArea) }
-        return CommandBox.presentation(button: frame, visible: w.occlusionState.contains(.visible),
-                                       screen: screen?.frame, notch: notch)
-    }
-
-    /// Keeps the floating window inside its screen's visible frame as its
-    /// content grows (an NSWindow grows up from its bottom edge); removed
-    /// when the window closes.
-    private var panelWatch: [NSObjectProtocol] = []
-
-    /// The floating command box, on `screen` or else the screen the pointer
-    /// is on, sized for it and placed inside its visible frame. SeedDive is
-    /// made the active app first, so typing and Esc go to the box even when
-    /// it opens from a menu-bar click (or the popover fallback) while
-    /// another app is in front.
-    func showCommandPanel(on screen: NSScreen? = nil) {
-        NSApp.activate(ignoringOtherApps: true)
-        popover.performClose(nil)
-        if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
-            p.makeKeyAndOrderFront(nil)
-            return
-        }
-        commandPanel?.close()
-        let screens = NSScreen.screens
-        let pointer = CommandBox.visibleFrame(at: NSEvent.mouseLocation, screens: screens.map { ($0.frame, $0.visibleFrame) })
-        guard let screen = screen ?? screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
-        let host = NSHostingController(rootView: commandView(on: screen).background(P.surface))
-        host.sizingOptions = [.preferredContentSize]
-        host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
-        let p = NSPanel(contentViewController: host)
-        p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "SeedDive"
-        p.titleVisibility = .hidden
-        p.titlebarAppearsTransparent = true
-        p.level = .floating
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel(tr("SeedDive 指令面板", "SeedDive command box"))
-        p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
-        stopPanelWatch()
-        let center = NotificationCenter.default
-        panelWatch = [
-            center.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) { [weak p] _ in
-                MainActor.assumeIsolated {
-                    guard let p else { return }
-                    let inside = CommandBox.clamped(p.frame, to: (p.screen ?? screen).visibleFrame)
-                    if inside != p.frame { p.setFrame(inside, display: true) }
-                }
-            },
-            center.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated {
-                    // Only this window's close: a replaced window's close must not drop the new one's watch.
-                    guard let self, (note.object as? NSWindow) === self.commandPanel else { return }
-                    self.stopPanelWatch()
-                }
-            },
-        ]
-        commandPanel = p
-        p.makeKeyAndOrderFront(nil)
-    }
-
-    func stopPanelWatch() {
-        panelWatch.forEach(NotificationCenter.default.removeObserver)
-        panelWatch = []
     }
 
     /// Talk (hold), open the command box, and the optional extra stop
@@ -306,12 +165,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let talk = state.companion.talk
         refreshIndicator()  // the tooltip names the chosen talk shortcut
         let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
-                       down: { [weak self] in self?.state.startListening() },
-                       up: { [weak self] in self?.state.stopListening() })
+                       down: { [weak self] in
+                           guard let self else { return }
+                           if state.onboarded { island.send(.beginSpeech) }
+                           else { show("onboarding") }
+                       },
+                       up: { [weak self] in self?.island.send(.endSpeech) })
         if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
             let s = Hotkey(id: 2, keyCode: UInt32(stop.keyCode), modifiers: stop.carbonModifiers,
-                           down: { [weak self] in self?.state.stop() }, up: {})
+                           down: { [weak self] in self?.island.send(.stop) }, up: {})
             if s.registered { stopHotkey = s } else { taken.append(stop.display) }
         }
         // The open shortcut: refused when it is the talk or stop shortcut, or
@@ -321,7 +184,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
-                           down: { [weak self] in self?.openCommandBox() }, up: {})
+                           down: { [weak self] in
+                               guard let self else { return }
+                               if state.onboarded { island.send(state.automaticIslandVoice ? .invoke : .edit) }
+                               else { show("onboarding") }
+                           }, up: {})
             if o.registered {
                 openHotkey = o
             } else {
@@ -344,40 +211,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         SecureFieldMask.restoreManualAccessibility()  // Electron apps and browsers go back as they were
     }
 
-    /// "Screen → OpenAI" next to the icon while frames stream, with the full
-    /// sentence as tooltip and accessibility label; the bare icon otherwise.
+    /// A local idle session leaves just the status mark. Keep destination
+    /// text exposed during activity and for remote screen connections.
     func refreshIndicator() {
         guard let item = statusItem, let b = item.button else { return }
         let activity = state.menuBarActivity
         b.image = StatusIcon.image(running: activity.isActive)
+        let voiceHint: String
+        if state.live {
+            voiceHint = tr("连续语音已开启。连按两次 Esc 停止并关麦。", "Hands-free voice is on. Press Esc twice to stop and mute.")
+        } else if state.automaticIslandVoice && !state.listening {
+            voiceHint = tr("唤起小岛即开始倾听。", "Show the island to start listening.")
+        } else {
+            voiceHint = tr("按住 \(state.companion.talk.display) 说话。", "Hold \(state.companion.talk.display) to talk.")
+        }
         if state.status == .connected {
-            item.length = NSStatusItem.variableLength
-            b.imagePosition = .imageLeading
-            b.title = " " + state.menuBarTitle
+            let showScope = activity.isActive || BrainLaunch.localEndpoint(state.brainURL) == nil
+            item.length = showScope ? NSStatusItem.variableLength : NSStatusItem.squareLength
+            b.imagePosition = showScope ? .imageLeading : .imageOnly
+            b.title = showScope ? " " + state.menuBarTitle : ""
             let warning = state.menuBarMicWarning.map { "\($0). " } ?? ""
-            b.toolTip = tr("\(warning)\(state.sendingText)。按住 \(state.companion.talk.display) 说话。", "\(warning)\(state.sendingText). Hold \(state.companion.talk.display) to talk.")
+            b.toolTip = tr("\(warning)\(state.sendingText)。", "\(warning)\(state.sendingText). ") + voiceHint
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""
             b.imagePosition = .imageOnly
-            b.toolTip = tr("SeedDive 暂未发送数据。按住 \(state.companion.talk.display) 说话。", "SeedDive is idle. Hold \(state.companion.talk.display) to talk.")
+            b.toolTip = tr("SeedDive 暂未发送数据。", "SeedDive is idle. ") + voiceHint
         }
         b.setAccessibilityLabel(state.menuBarAccessibilityLabel)
     }
 
-    @objc func togglePopover() {
+    @objc func toggleIsland() {
         guard let b = statusItem?.button else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
-            popover.performClose(nil)
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else if let p = commandPanel, p.isVisible {
-            p.close()
+        if island.phase == .hidden || island.phase == .invitation {
+            openCommandBox()
         } else {
-            showCommandBox()
+            island.send(.dismiss)
         }
     }
 
@@ -394,6 +267,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         history.target = self
         history.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
         m.addItem(history)
+        let wake = m.addItem(withTitle: tr("唤起 Agent Island", "Show Agent Island"), action: #selector(wakeIsland), keyEquivalent: "")
+        wake.target = self
+        wake.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
+        if state.canStop {
+            let stop = m.addItem(withTitle: tr("停止并关麦", "Stop and mute"), action: #selector(stopIsland), keyEquivalent: "")
+            stop.target = self
+            stop.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)
+        }
         if let u = updates {
             let check = NSMenuItem(title: u.menuTitle, action: #selector(UpdateController.menuAction), keyEquivalent: "")
             check.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
@@ -409,6 +290,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             m.addItem(.separator())
         }
+        #if DEBUG
+        let tuner = m.addItem(withTitle: tr("调试岛屿动效…", "Tune Island Motion…"), action: #selector(tuneMotion), keyEquivalent: "")
+        tuner.target = self
+        #endif
         let settings = NSMenuItem(title: tr("设置…", "Settings…"), action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
         settings.target = self
@@ -417,6 +302,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         exit.image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
         return m
     }
+
+    #if DEBUG
+    @MainActor @objc func tuneMotion() { IslandTuner.shared.show() }
+    #endif
+
+    @objc func wakeIsland() { openCommandBox() }
+    @objc func stopIsland() { island.send(.stop) }
 
     @objc func openHistoryWindow() { show("history") }
     @objc func openSettingsWindow() { show("settings") }
@@ -429,7 +321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func show(_ name: String) {
-        popover.performClose(nil)
+        state.cancelLiveStart()
+        if !state.canStop { island.send(.dismiss) }
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -437,7 +330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
-            if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            if name == "onboarding" {
+                self?.state.connect()
+                self?.showInvitation()
+            }
         }
         w.isReleasedWhenClosed = false
         w.center()
@@ -474,7 +370,7 @@ enum AppWindows {
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = tr("确认共享范围", "What SeedDive sends")
         default:
-            view = AnyView(PopoverView(state: state).background(.regularMaterial))
+            view = AnyView(AgentIsland(state: state))
         }
         return window(view, title: title, style: style)
     }

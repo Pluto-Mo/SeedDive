@@ -302,8 +302,10 @@ def test_interrupt_a_running_plan_before_the_first_command(session, monkeypatch,
         microphone(s)
         await asyncio.wait_for(planning.wait(), 2)
         if during == "speech":
+            s.pending["other"] = asyncio.get_running_loop().create_future()
             microphone(s, WORD)  # no pause or second transcript yet
-            await s.live.ready
+            await asyncio.wait_for(s.live.ready, 2)
+            assert not s.pending.pop("other").done()
         elif during == "escape":
             await s.receive(json.dumps({"type": "computer.input.nack", "data": {"scope": "escape"}}))
         else:
@@ -671,8 +673,21 @@ def test_bench_rejects_a_clip_backend_before_starting_realtime_tools(capsys):
     assert "realtime" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["guide", "dry-run", "background", "drive"])
-def test_spoken_requests_keep_the_mode_and_its_confirmation_gate(session, monkeypatch, mode):
+@pytest.mark.parametrize(
+    "mode, speech",
+    [
+        ("guide", ""),
+        ("dry-run", ""),
+        ("background", "允许"),
+        ("drive", "好的"),
+        ("drive", "停止。"),
+        ("drive", "拒绝"),
+        ("drive", "late"),
+        ("drive", "tail"),
+        ("drive", "timeout"),
+    ],
+)
+def test_spoken_requests_keep_the_mode_and_its_confirmation_gate(session, monkeypatch, mode, speech):
     from brain_host import as_brain_host
     from test_server import DELETE
 
@@ -680,6 +695,16 @@ def test_spoken_requests_keep_the_mode_and_its_confirmation_gate(session, monkey
     s = session
     s.platform = "macos"
     s.mode, s.modes, s.consent = mode, {mode}, mode == "drive"
+    if speech == "timeout":
+        request = s.request
+
+        async def short_request(key, kind, timeout, **data):
+            if kind == "confirm.request":
+                assert timeout == data["countdown_s"] == 60
+                timeout = 0.5
+            return await request(key, kind, timeout, **data)
+
+        monkeypatch.setattr(s, "request", short_request)
     planner = FakeProvider(script=DELETE + "\n")
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
 
@@ -695,22 +720,109 @@ def test_spoken_requests_keep_the_mode_and_its_confirmation_gate(session, monkey
                 while not events(s, "confirm.request"):
                     await asyncio.sleep(0.01)
             request = events(s, "confirm.request")[0]
-            if mode == "drive":
-                microphone(s, WORD)
-                await s.live.ready  # approval for the abandoned job must do nothing
+            key = request["confirm_id"]
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def answer(*_):
+                entered.set()
+                if speech == "late":
+                    await release.wait()
+                    return "停"
+                return speech
+
+            monkeypatch.setattr(ark, "recognize", answer)
+            job = s.job
+            microphone(s, WORD[:960] if speech == "tail" else WORD)
+            await asyncio.sleep(0)
+            assert not job.cancelling() and not s.pending[key].done()
+            if speech != "tail":
+                microphone(s, SILENCE)
+                await asyncio.wait_for(entered.wait(), 1)
+            assert not events(s, "computer.commands")
+            if speech not in ("停止。", "拒绝", "timeout"):
+                assert not s.pending[key].done()
+                await s.receive(
+                    json.dumps(
+                        {
+                            "type": "confirm.reply",
+                            "data": {"confirm_id": key, "approved": mode == "drive"},
+                        }
+                    )
+                )
+                release.set()
+            await asyncio.wait_for(asyncio.shield(job), 3)
+            if speech == "tail":
+                microphone(s, SENTENCE)
+                await asyncio.sleep(0)
+                assert not entered.is_set()
+            assert s.job is job and key not in s.pending
+        await asyncio.wait_for(asyncio.gather(s.live.turn, return_exceptions=True), 3)
+        assert planner.calls
+        cmds = [c for batch in events(s, "computer.commands") for c in batch["cmds"]]
+        allowed = mode == "dry-run" or (mode == "drive" and speech not in ("停止。", "拒绝", "timeout"))
+        assert [c["line"] for c in cmds] == ([DELETE] if allowed else [])
+        assert all(c["mode"] == mode for c in cmds)
+        await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("late", ["拒绝", "允许本次"])
+def test_late_decisions_do_not_cross_consecutive_live_requests(session, monkeypatch, late):
+    from brain_host import as_brain_host
+    from test_server import DELETE
+
+    as_brain_host(monkeypatch, "macos")
+    s = session
+    s.platform = "macos"
+    s.mode, s.modes, s.consent = "drive", {"drive"}, True
+    planner = FakeProvider(script=(DELETE + "\n") * 2)
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def recognize(*_):
+            if not events(s, "confirm.request"):
+                return "请删除选中的文件"
+            started.set()
+            await release.wait()
+            return late
+
+        async def wait_for_request(n):
+            async with asyncio.timeout(3):
+                while len(events(s, "confirm.request")) < n:
+                    await asyncio.sleep(0.01)
+            return events(s, "confirm.request")[n - 1]["confirm_id"]
+
+        async def decide(key, approved):
             await s.receive(
                 json.dumps(
                     {
                         "type": "confirm.reply",
-                        "data": {"confirm_id": request["confirm_id"], "approved": mode == "drive"},
+                        "data": {"confirm_id": key, "approved": approved},
                     }
                 )
             )
-        await asyncio.wait_for(asyncio.gather(s.live.turn, return_exceptions=True), 3)
-        assert planner.calls
-        cmds = [c for batch in events(s, "computer.commands") for c in batch["cmds"]]
-        assert [c["line"] for c in cmds] == ([DELETE] if mode == "dry-run" else [])
-        assert all(c["mode"] == "dry-run" for c in cmds)
+
+        monkeypatch.setattr(ark, "recognize", recognize)
+        await s.live_start(ARK_SEED)
+        microphone(s)
+        first = await wait_for_request(1)
+        job = s.job
+        microphone(s)
+        await asyncio.wait_for(started.wait(), 1)
+        await decide(first, True)
+        second = await wait_for_request(2)
+        assert second != first and s.job is job
+        release.set()
+        await asyncio.sleep(0)
+        await decide(first, True)
+        assert not any("confirm_id" in t for t in events(s, "live.transcript"))
+        assert not s.pending[second].done()
+        await decide(second, False)
+        await asyncio.wait_for(asyncio.shield(job), 3)
+        assert [c["line"] for batch in events(s, "computer.commands") for c in batch["cmds"]] == [DELETE]
         await s.close()
 
     asyncio.run(run())
@@ -780,5 +892,109 @@ def test_background_voice_respects_the_acting_lock_and_releases_it_on_interrupti
         with acting():
             assert not events(s, "computer.commands")
         await s.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("withdraw", [None, "partial", "slow_no", "slow_yes"])
+def test_voice_proposal_needs_current_card_and_client_reply(session, monkeypatch, withdraw):
+    from brain_host import as_brain_host
+    from test_server import DELETE
+
+    as_brain_host(monkeypatch, "macos")
+    s = session
+    s.platform = "macos"
+    s.mode, s.modes, s.consent = "drive", {"drive"}, True
+    planner = FakeProvider(script=DELETE + "\n")
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        text, addressed = "删除选中的文件", True
+
+        def respond(request):
+            return reply(json.dumps({"transcript": text, "addressed": addressed}))
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            monkeypatch.setattr(_http, "client", lambda *_: http)
+            await s.live_start(ARK_SEED, speak=True)
+            microphone(s)
+            async with asyncio.timeout(3):
+                while not events(s, "confirm.request"):
+                    await asyncio.sleep(0.01)
+            card = events(s, "confirm.request")[0]
+            key = card["confirm_id"]
+            assert card["voice"] is True and card["countdown_s"] == 60
+            job = s.job
+
+            def proposals():
+                return [t for t in events(s, "live.transcript") if "confirm_id" in t]
+
+            async def hear(words, tail=b""):
+                nonlocal text
+                text = words
+                s.media(HEADER.pack(2, 1, 0xFFFFFFFF) + WORD[:960])
+                s.media(HEADER.pack(2, 2, 0) + SENTENCE[960:] + tail)
+                await asyncio.wait_for(asyncio.gather(*(t for t in s.live.pending if t != s.live.turn)), 2)
+
+            if withdraw in ("slow_no", "slow_yes"):
+                entered, release, second_done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+                async def delayed(*_):
+                    if not entered.is_set():
+                        entered.set()
+                        await release.wait()
+                        return "拒绝" if withdraw == "slow_no" else "允许本次"
+                    second_done.set()
+                    return "允许本次" if withdraw == "slow_no" else "取消"
+
+                monkeypatch.setattr(ark, "recognize", delayed)
+                microphone(s)
+                await asyncio.wait_for(entered.wait(), 1)
+                microphone(s)
+                await asyncio.wait_for(second_done.wait(), 1)
+                assert not proposals()
+                release.set()
+            elif withdraw:
+                await hear("允许本次", WORD[:480])
+                assert not proposals() and not s.pending[key].done()
+                await hear("拒绝")
+            else:
+                for words in (
+                    "允许",
+                    "好的",
+                    "不允许本次",
+                    "允许本次？",
+                    "“允许本次”",
+                    "允许本次(不确定)",
+                    "我说允许本次",
+                    "allow once?",
+                    "allow once or twice",
+                ):
+                    await hear(words)
+                addressed = False
+                await hear("允许本次")
+                addressed = True
+                await s.emit("say", text="请说允许本次")
+                await hear("允许本次")
+                assert not proposals()
+                await s.emit("say", text="等待确认")
+                for words, expected in [("允许本次。", "允许本次"), ("Allow once.", "allow once")]:
+                    await hear(words)
+                    assert proposals()
+                    assert proposals()[-1] == dict(
+                        role="user", final=True, text=expected, confirm_id=key, audio_seq=0xFFFFFFFF
+                    )
+                    assert not s.pending[key].done() and not events(s, "computer.commands")
+                # One quiet tick in the buffered tail must not be mistaken for
+                # the start of a correction while the transcript is in flight.
+                count = len(proposals())
+                await hear("允许本次", struct.pack("<h", 300) + bytes(476))
+                assert len(proposals()) == count + 1
+                await s.receive(json.dumps({"type": "confirm.reply", "data": {"confirm_id": key, "approved": True}}))
+            await asyncio.wait_for(asyncio.shield(job), 3)
+            if withdraw:
+                assert not proposals()
+            assert s.job is job and bool(events(s, "computer.commands")) == (not withdraw)
+            await s.close()
 
     asyncio.run(run())

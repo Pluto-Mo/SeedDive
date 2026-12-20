@@ -101,6 +101,10 @@ public struct SessionEvents {
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
+    // Local overlay only. Policy replies never represent a user decision.
+    public var confirmationShown: (ConfirmRequest) -> Void = { _ in }
+    public var confirmationAnswered: (String, Bool) -> Void = { _, _ in }
+    public var commandBegan: (WireCommand) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var willMoveCapture: () -> Void = {}
@@ -176,6 +180,8 @@ public final class ClientSession {
     // request ends with one off, even when startup itself was refused.
     private var doubaoRequested = false
     private var pendingDoubaoStops = 0
+    // Sequence numbers only. Never keep approval audio or reuse it across cards.
+    private var decisionAudio: Set<UInt32> = []
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
     /// counts Live alone. Read on the main thread, where brain events land.
@@ -282,7 +288,8 @@ public final class ClientSession {
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
-            guard let self, self.mayTalk, m.kind == .voice, self.speakLive, !self.stopped else { return }
+            guard let self, self.mayTalk, m.kind == .voice, self.speakLive, !self.stopped,
+                  self.overlay?.model.confirm?.voice != true else { return }
             self.voice.play(m.payload)
         }
         connection.onClose = { [weak self] why in
@@ -312,19 +319,27 @@ public final class ClientSession {
             events.log("input tap off for this session")
         }
         connection.connect()
+        bindOverlay()
+        installCrashRelease()
+    }
+
+    func bindOverlay() {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
+            self?.decisionAudio.removeAll()
+            self?.events.confirmationAnswered(id, ok)
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }
             self.send(EventType.drawEvent, e)
         }
-        installCrashRelease()
     }
 
     public func close() {
+        guidePointsEnabled = false
+        canDiscardAudio = false
         captureEpoch = UUID()
         tableEpoch = UUID()
         stopped = true
@@ -392,6 +407,8 @@ public final class ClientSession {
             }
         }
         brainVerified = true
+        guidePointsEnabled = c.guide_points == true && config.mode == .guide
+        canDiscardAudio = c.discard_audio == true
         if config.captureEnabled {
             startCapture()
         } else if config.blankFrames {
@@ -407,11 +424,70 @@ public final class ClientSession {
     /// the numbering: the brain refuses a frame whose seq is not above the
     /// last one it has.
     private var captureEpoch = UUID()
+    private var guidePointsEnabled = false
+    private var canDiscardAudio = false
+    private var guideEpoch = UUID()
+
+    /// Cheap enough to check during view layout. Only query real window
+    /// bounds on interaction, and validate again before releasing anything.
+    public var guideFrameReady: Bool {
+        guidePointsEnabled && brainVerified && framesHeld == nil && latest != nil
+            && history.latest?.seq == lastFrameSeq && InputReadiness.framesSeen(lastFrame: lastScreenFrameAt)
+            && (config.captureMode != .app || capturer?.bound?.pid != nil)
+    }
+
+    /// Get a fresh set of bounds on press and again on release. In private mode
+    /// the empty space between two windows is outside the shared surface.
+    public var guideSurface: GuideSurface? {
+        guard guideFrameReady, let latest, let frame = history.latest,
+              let windows = inkClip(latest), !windows.isEmpty else { return nil }
+        return GuideSurface(epoch: guideEpoch, mapping: latest, windows: windows, seq: frame.seq, recent: history.entries)
+    }
+
+    public struct GuideSurface: Equatable {
+        let epoch: UUID
+        let mapping: Mapping
+        let windows: [CGRect]
+        let seq: UInt32
+        var recent: [FrameHistory.Entry] = []
+
+        public func contains(_ point: CGPoint) -> Bool {
+            Self.inside(point, mapping: mapping) && windows.contains { $0.contains(point) }
+        }
+
+        private static func inside(_ p: CGPoint, mapping: Mapping) -> Bool {
+            p.x.isFinite && p.y.isFinite && mapping.display.contains(p.x, p.y)
+        }
+
+        // Check only positions already anchored on the earlier view. The
+        // moving endpoint is chosen now. An unchanged heartbeat is fine.
+        public func references(_ points: [CGPoint], startingOn prior: Self, anchored: Int = 2) -> GuidePoints? {
+            guard epoch == prior.epoch, mapping == prior.mapping, (1...2).contains(points.count),
+                  seq == prior.seq || (seq > prior.seq && recent.contains { $0.seq == prior.seq }) else { return nil }
+            var pixels: [GuidePoints.Pixel] = []
+            for (index, point) in points.enumerated() {
+                guard contains(point), prior.contains(point),
+                      let p = mapping.toShot(point.x, point.y), p.x < mapping.shotW, p.y < mapping.shotH else { return nil }
+                if index < anchored {
+                    for entry in recent where entry.seq > prior.seq {
+                        guard let rect = entry.changedRect else { return nil }
+                        if rect.isEmpty { continue }
+                        guard rect.count == 4 else { return nil }
+                        let area = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+                        guard !area.insetBy(dx: -8, dy: -8).contains(CGPoint(x: p.x, y: p.y)) else { return nil }
+                    }
+                }
+                pixels.append(.init(x: p.x, y: p.y))
+            }
+            return GuidePoints(seq: seq, points: pixels)
+        }
+    }
     private var tableEpoch = UUID()
 
     func newCapturer() -> ScreenCapturer {
         let epoch = UUID()
         captureEpoch = epoch
+        guideEpoch = epoch
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
                 guard self?.captureEpoch == epoch else { return }
@@ -547,15 +623,32 @@ public final class ClientSession {
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
-    public func sendText(_ text: String, replay: Bool = false) {
+    @discardableResult
+    public func sendText(_ text: String, replay: Bool = false, references: GuidePoints? = nil) -> Bool {
+        if let references, replay || !guidePointsEnabled || references.seq != lastFrameSeq || framesHeld != nil { return false }
+        var request = InputTextAppend(text: text, replay: replay ? true : nil)
+        request.guide_points = references
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        send(EventType.inputTextAppend, request)
+        return true
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
+    }
+
+    /// Only the acknowledged Doubao microphone takes this path. Use the capture
+    /// clock, not the time a queued main-thread callback happens to run.
+    @MainActor public func sendLiveMicrophone(_ chunk: Data, seq: UInt32, capturedAt: Double) {
+        if let card = overlay?.model.confirm, card.voice, canHearDecision,
+           capturedAt >= card.start + BuddyModel.approveSettle,
+           capturedAt < card.start + 60, !chunk.isEmpty, chunk.count.isMultiple(of: 2),
+           chunk.withUnsafeBytes({ AudioLevel.level(Array($0.bindMemory(to: Int16.self))) }) > 0 {
+            decisionAudio.insert(seq)
+        }
+        sendAudio(chunk, seq: seq)
     }
 
     /// This push to talk's audio, kept on this Mac only for the on-device
@@ -622,13 +715,37 @@ public final class ClientSession {
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
 
+    /// Cancel just this recording if an approval intervenes. Older brains
+    /// cannot discard an utterance separately, so use their safe stop path.
+    public func discardAudio() {
+        talk.begin(keeping: false)
+        if canDiscardAudio {
+            send(EventType.inputAudioEnd, ["discard": true])
+        } else {
+            userStop()
+        }
+    }
+
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
+    @discardableResult
+    public func endAudio(references: GuidePoints? = nil) -> Bool {
         talk.end()
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        struct End: Encodable {
+            let pointer: ClientState.Point?
+            let guide_points: GuidePoints?
+        }
+        if let references, !guidePointsEnabled || references.seq != lastFrameSeq || framesHeld != nil {
+            userStop()
+            return false
+        }
+        // A Guide question has no instant click. In particular, never attach
+        // a global cursor outside a privately shared window as a fallback.
+        let pointer: ClientState.Point? = config.mode == .guide ? nil : .init(x: p.x.rounded(), y: p.y.rounded())
+        send(EventType.inputAudioEnd, End(pointer: pointer, guide_points: references))
+        return true
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -679,6 +796,7 @@ public final class ClientSession {
     }
 
     public func stopLive() {
+        decisionAudio.removeAll()
         if doubaoRequested {
             doubaoRequested = false
             pendingDoubaoStops += 1
@@ -756,6 +874,7 @@ public final class ClientSession {
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
+        if latest != f.mapping { guideEpoch = UUID() }
         latest = f.mapping
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
@@ -875,6 +994,7 @@ public final class ClientSession {
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
+            guideEpoch = UUID()
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
         } else {
@@ -1025,6 +1145,10 @@ public final class ClientSession {
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
+                if t.confirm_id != nil || t.audio_seq != nil {
+                    receiveSpokenDecision(t)
+                    return
+                }
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
@@ -1084,10 +1208,32 @@ public final class ClientSession {
         return min(asked, cap)
     }
 
+    private var canHearDecision: Bool {
+        mayTalk && !stopped && !takeoverPending && doubaoRequested && pendingDoubaoStops == 0
+            && LiveProviders.isDoubao(live?.provider) && microphoneCapturing && overlay?.islandMode == true
+    }
+
+    private func receiveSpokenDecision(_ t: LiveTranscript) {
+        guard canHearDecision, let model = overlay?.model, let card = model.confirm, card.voice,
+              t.confirm_id == card.id, t.role == "user", t.final == true,
+              t.text == "允许本次" || t.text == "allow once",
+              let seq = t.audio_seq, decisionAudio.remove(seq) != nil else { return }
+        let now = model.clock()
+        guard card.remaining(at: now) > 0, now < card.start + 60 else { return }
+        model.answerConfirm(true, source: .voice)
+    }
+
     func confirm(_ r: ConfirmRequest) {
+        decisionAudio.removeAll()
         if let o = overlay {
+            let spoken = r.voice == true && canHearDecision
+            if spoken {
+                stopSpeaking()
+                voice.flush()
+            }
+            events.confirmationShown(r)
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown), voice: spoken)
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
@@ -1112,7 +1258,7 @@ public final class ClientSession {
         overlay?.model.say(text)
         // Doubao Live returns text. Use only the opted-in local voice here.
         let localReply = LiveProviders.isDoubao(live?.provider) && speakLive && !(speaker is OpenAISpeech)
-        if !stopped && (live == nil || localReply) { speaker?.speak(text) }
+        if !stopped && overlay?.model.confirm?.voice != true && (live == nil || localReply) { speaker?.speak(text) }
         events.say(text)
     }
 
@@ -1185,6 +1331,28 @@ public final class ClientSession {
         }
     }
 
+    /// Bind a free answer to the screen it describes, even if the pointer
+    /// moves to another display while the user is reading.
+    private func answerAnchor(_ mapping: Mapping?) -> CGPoint {
+        guard let mapping else { return Displays.pointer }
+        let area = Self.area(mapping)
+        return CGPoint(x: area.midX, y: area.midY)
+    }
+
+    public func presentSpokenAnswer(_ text: String) -> Bool {
+        guard let overlay, overlay.islandMode,
+              let checked = try? DrawParser.validatedText(text, for: .answer) else { return false }
+        let spec = DrawSpec(shape: .answer, text: checked)
+        let point = answerAnchor(latest)
+        let place = DrawPlacement(rect: CGRect(origin: point, size: .zero), anchor: point)
+        do {
+            try overlay.drawing.store.add(DrawItem(spec: spec, place: place, start: BuddyModel.now))
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// A draw line: place it, check it (drawing paused, password fields,
     /// limits), show it, then acknowledge. A refusal is an ordinary error
     /// (draw_secure_field, draw_limit, draw_paused); the brain only tells the
@@ -1206,7 +1374,7 @@ public final class ClientSession {
             done(ExecOutcome(ok: true, via: "overlay", postedAt: clock.now()))
             return
         }
-        let pointer = Displays.pointer
+        let pointer = spec.shape == .answer ? answerAnchor(mapping ?? latest) : Displays.pointer
         let displays = Displays.all()
         var guess = pointer
         if let e = element {
@@ -1278,6 +1446,7 @@ public final class ClientSession {
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
+        events.commandBegan(cmd)
         // An Insert's `type` line, checked before any backend is picked.
         if insertPending, case .type? = CommandParser.parse(cmd.line)?.command {
             insertPending = false
@@ -1439,6 +1608,7 @@ public final class ClientSession {
     /// Never blocks the main thread indefinitely if `work` is stuck in a slow AX IPC call:
     /// waits briefly for in-flight execution to drain, then falls back to thread-safe direct release.
     func halt(nack scope: NackScope?) {
+        decisionAudio.removeAll()
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop

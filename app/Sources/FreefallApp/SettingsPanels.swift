@@ -213,7 +213,7 @@ extension SettingsView {
 
     @ViewBuilder var about: some View {
         HStack(spacing: 14) {
-            OrbitArtwork(size: 117)
+            SeedMark(size: 90)
             VStack(alignment: .leading, spacing: 10) {
                 SeedWordmark(size: 23)
                 Text(tr("版本 \(SeedDive.version)", "Version \(SeedDive.version)")).font(T.mono).foregroundStyle(P.ink2)

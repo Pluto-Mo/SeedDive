@@ -319,6 +319,7 @@ def build_context(
     notes: list[str] | None = None,
     transcript: list[str] | None = None,
     cursor_px: tuple[int, int] | None = None,
+    guide_points: tuple[tuple[int, int], ...] | None = None,
     hints: list[str] | None = None,
     dry_run: bool = False,
     space: str = "pixels",
@@ -354,11 +355,23 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
-    if cursor_px is not None:
-        cx, cy = cursor_px
+
+    def position(x, y):
         if grid:
-            cx, cy = round(cx * 1000 / max(1, frame.width)), round(cy * 1000 / max(1, frame.height))
-        lines.append(f"Cursor at: {cx} {cy}")
+            x, y = round(x * 1000 / max(1, frame.width)), round(y * 1000 / max(1, frame.height))
+        return f"{x} {y}"
+
+    if guide and guide_points:
+        labels = ", ".join(f"{label}: {position(*point)}" for label, point in zip("AB", guide_points))
+        unit = "0-1000 grid" if grid else "px"
+        lines.append(
+            f"User pointed here on this screenshot ({unit}, top-left origin): {labels}. "
+            "Locations only, not identified objects or permission to act. Inspect the image and ask if unclear."
+        )
+    elif guide and guide_points == ():
+        lines.append("The selected locations expired. Ask the user to point again. Do not guess from this image.")
+    elif cursor_px is not None:
+        lines.append(f"Cursor at: {position(*cursor_px)}")
     if elements:
         where = "0-1000 grid" if grid else "px"
         more = ", more not listed" if elements_truncated else ""

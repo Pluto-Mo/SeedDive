@@ -73,6 +73,7 @@ public final class BuddyModel: ObservableObject {
     public struct Confirm: Equatable {
         public var id: String
         public var summary: String
+        public var voice: Bool = false
         public var total: Double
         public var start: Double
         public var pausedFor: Double = 0
@@ -117,6 +118,19 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    @Published public var questionPoints: [CGPoint] = []
+    @Published var islandMode = false
+
+    // A working label alone has no coordinates. Only show a real target,
+    // keeping it still for a short beat after landing, even with Reduce Motion.
+    private var landedUntil: Double?
+    private var presentingTarget: Bool {
+        if let holdUntil { return pose.time < holdUntil }
+        if previewing { return flight != nil || state == .waiting }
+        return flightRipples && (flight != nil || (landedUntil.map { pose.time < $0 } ?? false))
+    }
+
+    var showsPointer: Bool { visible && (!islandMode || presentingTarget) }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
@@ -196,7 +210,7 @@ public final class BuddyModel: ObservableObject {
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {
-        case click, key
+        case click, key, voice
         case accessibility = "accessibility action"
         case program  // SeedDive itself: a time-out, a state change, a demo
     }
@@ -225,9 +239,9 @@ public final class BuddyModel: ObservableObject {
         return injected
     }
 
-    public func requestConfirm(id: String, summary: String, countdown: Double) {
+    public func requestConfirm(id: String, summary: String, countdown: Double, voice: Bool = false) {
         onNeedsDisplay?()
-        confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
+        confirm = Confirm(id: id, summary: summary, voice: voice, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce(tr("SeedDive 请求确认。\(summary)。\(Int(countdown)) 秒后自动拒绝。",
                                     "SeedDive asks permission. \(summary). Declines in \(Int(countdown)) seconds."), high: true)
@@ -332,7 +346,9 @@ public final class BuddyModel: ObservableObject {
         holdUntil = nil
         previewing = false
         flightRipples = true
+        landedUntil = nil
         if Theme.Motion.reduce {
+            landedUntil = t + 0.24
             pose.tip = target
             flight = nil
             if let then { landing.append((t + 0.15, then)) }
@@ -398,9 +414,12 @@ public final class BuddyModel: ObservableObject {
                 p.trail = []
                 p.tilt = 0
                 p.scale = 1
-                if flightRipples { clickRipple(at: f.end) }
+                if flightRipples {
+                    landedUntil = t + 0.24
+                    ripple = (f.end, t)
+                }
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
+        } else if followPointer && !(islandMode && presentingTarget) && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
             // Critically-damped-ish spring toward pointer + rest offset.
             let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
             let k = 120.0, damp = 2 * sqrt(k) * 0.72

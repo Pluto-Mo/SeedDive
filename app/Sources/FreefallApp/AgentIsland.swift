@@ -1,0 +1,608 @@
+import AppKit
+import FreefallClient
+import FreefallCore
+import SwiftUI
+
+/// The same view is hosted by the one panel and by the offscreen renderer.
+struct AgentIsland: View {
+    @ObservedObject var session: IslandSession
+    @ObservedObject var state: AppState
+    @Environment(\.colorScheme) private var scheme
+    @FocusState private var typing: Bool
+    @FocusState private var declineFocused: Bool
+    @ViewState private var copiedReply = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.onboardingStatic) private var still
+    @ViewState private var raised = false
+
+    init(session: IslandSession) {
+        self.session = session
+        self.state = session.state
+    }
+
+    init(state: AppState, preview: IslandPhase = .ready) {
+        self.init(session: IslandSession(state: state, preview: preview))
+    }
+
+    var statusText: (String, Color) {
+        switch state.status {
+        case .off: return ("Not connected", P.ink3)
+        case .connecting: return ("Connecting", P.hold)
+        case .unreachable: return ("Not reachable", P.danger)
+        case .connected:
+            if let warning = state.menuBarMicWarning { return (warning, P.danger) }
+            if state.usesArk && !state.arkFrameReady { return ("Waiting for screen", P.hold) }
+            let s = state.menuBarActivity.displayLabel
+            return s == .idle ? ("Ready", P.success) : (s.word, s.dot)
+        }
+    }
+
+    private var statusLabel: String {
+        switch state.status {
+        case .off: return tr("未连接", statusText.0)
+        case .connecting: return tr("正在连接", statusText.0)
+        case .unreachable: return tr("连接中断", statusText.0)
+        case .connected:
+            if state.menuBarMicWarning != nil { return tr("未收到声音", statusText.0) }
+            if state.usesArk && !state.arkFrameReady { return tr("等待画面", "Waiting for screen") }
+            return state.menuBarActivity.displayLabel.localizedWord
+        }
+    }
+
+    private var phase: IslandPhase { session.phase }
+    private var recording: Bool { state.live || state.listening }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: isCompactPill ? 28 : 22, style: .continuous)
+        ZStack {
+            if phase == .approval, case .approval(let decision) = session.content {
+                decisionView(decision)
+                    .offset(y: raised || reduced || still ? 0 : 16)
+                    .opacity(raised || reduced || still ? 1 : 0)
+                    .onAppear {
+                        if reduced { raised = true }
+                        else { withAnimation(.easeOut(duration: 0.32)) { raised = true } }
+                    }
+                    .onDisappear { raised = false }
+            } else if phase == .invitation || phase == .finished {
+                HStack(spacing: 10) {
+                    markSlot
+                    if phase == .invitation {
+                        if state.automaticIslandVoice {
+                            wakeHint
+                        } else if state.shortcutNote == nil {
+                            shortcut
+                        } else {
+                            Button(tr("检查说话快捷键", "Check talk shortcut")) { state.showSettings(.shortcuts) }
+                                .buttonStyle(SeedActionLink())
+                        }
+                    } else { Text(message).font(T.headline).lineLimit(1) }
+                    Spacer(minLength: 0)
+                    if phase == .invitation { typeButton }
+                    dismiss
+                }
+            } else if phase != .hidden {
+                VStack(alignment: .leading, spacing: 8) {
+                    headline
+                    if phase == .reply || phase == .problem { reading }
+                    if phase == .problem {
+                        Spacer(minLength: 0)
+                        problemActions
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, isCompactPill ? 10 : 12)
+        .frame(width: session.size.width, height: session.size.height)
+        .background(isCompactPill ? P.midnight : P.surface, in: shape)
+        .overlay(shape.strokeBorder(phase == .approval ? P.hold.opacity(0.75) : phase == .invitation ? P.signal.opacity(0.66) : isCompactPill ? Color.white.opacity(0.19) : P.hairlineStrong,
+                                    lineWidth: phase == .approval ? 1.15 : phase == .invitation ? 1.1 : 0.75))
+        .overlay(alignment: .topLeading) {
+            if phase != .hidden && !(session.signal == .idle && session.canPoint && (phase == .typing || phase == .ready)) {
+                IslandMark(signal: session.signal, level: state.micBars,
+                           background: isCompactPill ? P.midnight : P.surface,
+                           ink: isCompactPill ? .white : P.ink, still: still)
+                    .offset(x: 16, y: isCompactPill ? session.size.height / 2 - 13 : phase == .approval ? 12 : 15)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        .foregroundStyle(isCompactPill ? Color.white : P.ink).tint(isCompactPill ? P.signal : P.accent)
+        .environment(\.colorScheme, isCompactPill ? .dark : scheme)
+        .onHover { inside in
+            session.hover(inside)
+            if case .approval(let decision) = session.content, state.overlay.model.confirm?.start == decision.start {
+                state.overlay.model.hoverConfirm(inside)
+            }
+        }
+        .onMoveCommand { direction in
+            guard phase == .approval else { return }
+            if direction == .left { session.send(.biasLeft) }
+            else if direction == .right { session.send(.biasRight) }
+        }
+        .onExitCommand {
+            if case .approval(let c) = session.content { state.decline(c) }
+            else { session.send(state.canStop ? .stop : .dismiss) }
+        }
+        .onChange(of: phase, initial: true) { _, new in
+            if new == .typing { DispatchQueue.main.async { typing = true } }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("SeedDive Agent Island")
+        .accessibilityValue(signalDescription)
+        .onChange(of: session.signal) { _, _ in
+            guard !still, phase != .approval, !signalDescription.isEmpty else { return }
+            Announcer.shared.announce(signalDescription)
+        }
+    }
+
+    private var signalDescription: String {
+        switch session.signal {
+        case .idle: return ""
+        case .listening, .waking: return listeningPrompt
+        case .thinking: return tr("正在理解", "Thinking")
+        case .working: return tr("正在执行", "Working")
+        case .waiting:
+            if state.waitingForDecision { return tr("等待确认", "Waiting for approval") }
+            if state.turnProgress == .question { return tr("等你回答", "Waiting for your answer") }
+            return phase == .listening ? listeningPrompt : tr("等待就绪", "Waiting")
+        case .done: return tr("已完成", "Done")
+        case .error: return state.turnProgress == .failedStep
+            ? tr("这一步未成功", "Step failed") : tr("需要你处理", "Needs attention")
+        }
+    }
+
+    private var isCompactPill: Bool {
+        switch phase {
+        case .invitation, .finished, .ready, .typing, .listening, .processing, .working:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var markSlot: some View {
+        Color.clear.frame(width: 28, height: 28).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var wakeHint: some View {
+        if let key = state.workingOpenShortcut {
+            HStack(spacing: 6) {
+                SeedKeycap(text: key.display, lit: phase == .invitation)
+                Text(tr("唤起即听", "to talk")).font(T.headline)
+            }
+        } else {
+            Text(tr("从菜单栏唤起", "Open from menu bar")).font(T.headline)
+        }
+    }
+
+    private func pointKey(_ index: Int) -> some View {
+        Text(index == 0 ? "A" : "B").font(.system(size: 12, weight: .bold, design: .rounded))
+            .foregroundStyle(P.midnight).frame(width: 20, height: 20)
+            .background(index == 0 ? P.signal : Color.white, in: Circle())
+    }
+
+    private var placeholder: String {
+        if session.outside { return tr("请拖到共享范围内", "Drop inside the shared view") }
+        switch session.pointCount {
+        case 1: return tr("想问什么？再拖一次可加 B", "Ask here, or drag again for B")
+        case 2: return tr("想比较什么？", "What would you like to compare?")
+        default: return session.canPoint ? tr("输入问题，或拖出左侧的翼来指位置", "Ask, or drag the wing to point")
+                : tr("输入指令", "Type a command")
+        }
+    }
+
+    private var listeningPrompt: String {
+        if state.awaitingLiveStart { return tr("正在连接，麦克风未开", "Connecting · Mic off") }
+        if state.menuBarMicWarning != nil { return tr("未收到声音", "No microphone audio") }
+        if state.live {
+            if !state.liveReady { return tr("正在连接语音", "Starting voice") }
+            if state.micBars == nil { return tr("等待收音", "Waiting for audio") }
+            return tr("正在听", "Listening")
+        }
+        if session.outside { return tr("移回共享范围再松开", "Return to the shared view") }
+        if session.pointCount == 2 { return tr("已指两处，松开提问", "Release to ask") }
+        if session.pointCount == 1 { return tr("松开提问，或移向第二处", "Release or move to B") }
+        if session.heldToTalk && state.listening {
+            return state.effectiveMode == .guide ? tr("未指位置，松开发送语音", "Voice only · Release to ask") : tr("松开发送", "Release to send")
+        }
+        return tr("正在听", "Listening")
+    }
+
+    @ViewBuilder private var wing: some View {
+        if session.signal == .idle && session.canPoint && (phase == .typing || phase == .ready) {
+            SeedWing(size: 25, onInk: true)
+                .frame(width: 28, height: 32).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                    .onChanged { _ in session.dragWing(to: session.pointer(), ended: false) }
+                    .onEnded { _ in session.dragWing(to: session.pointer(), ended: true) })
+                .help(tr("把翼尖拖到画面上，指一处。再拖一次，比较两处。", "Drag to point. Drag again to compare two places."))
+        } else {
+            markSlot
+        }
+    }
+
+    private var message: String {
+        switch session.content {
+        case .text(let line): return line
+        case .annotations(let ids): return tr("已标出 \(ids.count) 处", "\(ids.count) places marked")
+        default: return state.current?.title ?? state.barDetail
+        }
+    }
+
+    private var shortcut: some View {
+        HStack(spacing: 6) {
+            if phase == .invitation || !SeedLanguage.chinese {
+                Text(phase == .ready && session.canPoint ? tr("按住", "Point + hold") : tr("按住", "Hold")).fixedSize()
+            }
+            SeedKeycap(text: state.companion.talk.display, lit: phase == .invitation)
+            if phase == .invitation {
+                Text(tr("说话", "to talk")).fixedSize()
+            } else if SeedLanguage.chinese {
+                Text(session.canPoint ? "指着问" : "按住说话").fixedSize()
+            }
+        }.font(.system(size: 14, weight: .medium))
+         .fixedSize().layoutPriority(1)
+         .help(session.canPoint ? tr("按住说话键，移向第二处，松开提问。", "Hold the talk key and move to a second spot. Release to ask.") : state.effectiveMode.note)
+         .accessibilityElement(children: .ignore)
+         .accessibilityLabel(tr("按住 \(state.companion.talk.words) 说话", "Hold \(state.companion.talk.words) to talk"))
+    }
+
+    private var headline: some View {
+        HStack(spacing: 9) {
+            wing
+            switch phase {
+            case .typing:
+                if session.pointCount > 0 {
+                    Button { session.removePoint() } label: {
+                        HStack(spacing: 4) {
+                            pointKey(0)
+                            if session.pointCount == 2 { pointKey(1) }
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                        }
+                    }.buttonStyle(.plain).accessibilityLabel(tr("移除最后一个位置", "Remove last point"))
+                        .help(tr("移除最后一个位置", "Remove last point"))
+                }
+                TextField(placeholder, text: $state.draft, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...2).font(.system(size: 15))
+                    .focused($typing).onSubmit { session.submit() }
+                Button { session.submit() } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                        .foregroundStyle(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? P.ink3 : P.accent)
+                }.buttonStyle(.plain).disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(tr("发送指令", "Send command"))
+                more
+            case .ready:
+                if state.automaticIslandVoice {
+                    wakeHint
+                    Spacer(minLength: 0)
+                } else {
+                    if state.startingLocalService {
+                        Text(tr("正在连接", "Connecting")).font(T.headline)
+                    } else if state.shortcutNote == nil { shortcut }
+                    else { Button(tr("更改快捷键", "Change shortcut")) { state.showSettings(.shortcuts) }.buttonStyle(SeedActionLink()) }
+                    Spacer(minLength: 0)
+                    icon("mic", tr("说一句话", "Talk")) { session.send(.tapSpeech) }
+                }
+                typeButton
+                more
+            case .listening:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(listeningPrompt)
+                        .font(T.title).lineLimit(1).minimumScaleFactor(0.82)
+                    if state.live && state.liveReady && state.micBars != nil && state.menuBarMicWarning == nil {
+                        Text(state.turnProgress == .done || state.turnProgress == .question
+                             ? signalDescription : tr("说完稍停，随时开口打断", "Speak to interrupt"))
+                            .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                    } else if !state.live && !session.transcript.isEmpty {
+                        Text(session.transcript).font(T.caption).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if session.pointCount > 0 {
+                    HStack(spacing: 4) {
+                        pointKey(0)
+                        if session.pointCount == 2 { pointKey(1) }
+                    }
+                } else if state.live {
+                    typeButton
+                    more
+                } else if state.listening && !session.heldToTalk {
+                    Button(tr("发送", "Send")) { session.send(.endSpeech) }.buttonStyle(SeedActionLink())
+                }
+            case .reply, .problem:
+                Text(phase == .problem ? tr("需要你处理", "Needs attention")
+                     : state.turnProgress == .question ? tr("等你回答", "Waiting for your answer")
+                     : state.live && state.liveReady && state.micBars != nil && state.menuBarMicWarning == nil ? tr("可以接着说", "Keep talking") : tr("回复", "Reply"))
+                    .font(T.title).foregroundStyle(phase == .problem ? P.danger : P.ink)
+                Spacer(minLength: 0)
+                if phase == .reply {
+                    if let note = state.answerNote { Text(note).font(T.caption).foregroundStyle(P.ink2).lineLimit(1) }
+                    Button {
+                        copiedReply = state.copyAnswer()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { copiedReply = false }
+                    } label: {
+                        Image(systemName: copiedReply ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(copiedReply ? P.success : P.ink2)
+                    }
+                    .buttonStyle(SeedIconButton(size: 28))
+                    .accessibilityLabel(copiedReply ? tr("已复制", "Copied") : tr("复制", "Copy"))
+                    .help(copiedReply ? tr("已复制", "Copied") : tr("复制", "Copy"))
+                    typeButton
+                    more
+                } else {
+                    typeButton
+                    more
+                }
+            default:
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(state.waitingForDecision ? tr("等待确认", "Waiting for confirmation")
+                        : session.signal == .error || session.signal == .done ? signalDescription
+                        : session.signal == .waiting ? tr("等待就绪", "Waiting")
+                        : session.signal == .thinking ? tr("正在理解", "Processing") : state.effectiveMode == .guide
+                        ? tr("正在指给你看", "Guiding") : state.effectiveMode == .dryRun
+                        ? tr("正在预演", "Previewing") : tr("正在执行", "Working")).font(T.title)
+                    if !message.isEmpty || !session.transcript.isEmpty {
+                        Text(message.isEmpty ? session.transcript : message)
+                            .font(T.callout).foregroundStyle(P.ink2).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if state.live && phase != .listening {
+                Image(systemName: "mic.fill").font(T.caption)
+                    .foregroundStyle(isCompactPill ? P.signal : P.success)
+                    .accessibilityLabel(tr("麦克风开", "Microphone on"))
+            }
+            if state.canStop || phase == .processing || phase == .working {
+                StopControl { session.send(.stop) }
+            } else { dismiss }
+        }.frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+    }
+
+    private var reading: some View {
+        ScrollView {
+            Group {
+                if case .outline(let title, let items, _) = session.content {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !title.isEmpty {
+                            Text(title).font(T.headline).foregroundStyle(P.ink)
+                        }
+                        ForEach(Array(items.enumerated()), id: \.offset) { idx, line in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Circle().fill(P.accent).frame(width: 5, height: 5)
+                                Text(line).font(.system(size: 13.5)).lineSpacing(3).foregroundStyle(P.ink)
+                            }
+                            .transition(Theme.Motion.reduce ? .identity : .opacity.combined(with: .move(edge: .bottom)))
+                            .id("\(idx)-\(line)")
+                        }
+                    }
+                    .animation(Theme.Motion.reduce ? nil : .spring(response: 0.30, dampingFraction: 0.82), value: items.count)
+                } else if phase == .reply {
+                    AnswerBody(message)
+                } else {
+                    Text(message).font(.system(size: 14)).lineSpacing(4)
+                }
+            }
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
+            .padding(.bottom, phase == .reply ? 16 : 2)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .overlay(alignment: .bottom) {
+            if phase == .reply && session.size.height >= IslandPhase.reply.size.height - 2 {
+                LinearGradient(colors: [P.surface.opacity(0), P.surface], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var problemActions: some View {
+        HStack(spacing: 10) {
+            if state.status == .off || retry {
+                Button(tr("重新连接", "Reconnect")) { state.retryArkAccess() }
+                    .buttonStyle(SeedPrimaryButton())
+            }
+            Button(tr("查看设置", "Settings")) {
+                state.showSettings(state.arkCaptureIssue == nil && state.inputProblem == nil ? .general : .privacy)
+            }
+            .buttonStyle(SeedActionLink())
+            Spacer(minLength: 0)
+            if state.status == .connecting {
+                Text(statusLabel).font(T.caption).foregroundStyle(P.hold).fixedSize()
+            }
+        }
+    }
+
+    private var retry: Bool {
+        if case .unreachable = state.status { return true }
+        return state.arkCaptureIssue != nil
+    }
+
+    private var more: some View {
+        Menu {
+            ForEach(InputMode.allCases, id: \.self) { item in
+                let locked = item == .drive && !state.driveConsent
+                Button {
+                    if locked { state.showSettings(.safety) }
+                    else if state.mode != item { state.mode = item }
+                } label: {
+                    let note = item == .guide ? tr("指着问，只解释和标注", "Point and ask · No actions") : item.note
+                    Label(item.title + "  " + note, systemImage: locked ? "lock" : item == state.effectiveMode ? "checkmark" : item.icon)
+                }
+            }
+            Divider()
+            Button {
+                state.showSettings(.privacy)
+            } label: {
+                let target = state.captureMode == .app ? (state.sharedApp ?? tr("选择应用", "Choose app")) : tr("整个屏幕", "Entire screen")
+                Label(tr("共享范围：\(target)", "Scope: \(target)"), systemImage: state.captureMode == .app ? "macwindow" : "display")
+            }
+            Divider()
+            if state.live {
+                Button(tr("关闭连续语音", "End hands-free voice")) {
+                    state.setLive(false)
+                }.disabled(state.listening || state.waitingForDecision)
+            }
+            if phase == .reply && !state.answerIsProblem {
+                Button(tr("放入草稿", "Edit as a draft")) { state.useReplyAsDraft(); session.send(.edit) }.disabled(!state.draft.isEmpty)
+                Button(tr("插入到先前的输入框", "Insert into previous field")) {
+                    session.finishEditing()
+                    state.insertAnswer()
+                }.disabled(state.canStop)
+            }
+            if phase == .problem && state.answerIsProblem {
+                Button(tr("复制诊断报告", "Copy diagnostic report")) { state.copyReport() }
+            }
+            // Building a SwiftUI Menu runs on every redraw, even when closed.
+            // Keep this path independent of a pending macOS Keychain dialog.
+            Button(tr("模型与语音…", "Model & voice…")) { state.showSettings(.models) }
+            if state.updateNote != nil {
+                Button(tr("查看更新", "View update")) { state.openUpdate() }
+            }
+            Divider()
+            Button(tr("任务记录", "History"), action: state.showHistory)
+            Button(tr("设置…", "Settings…")) { state.showSettings(.general) }
+        } label: {
+            if phase == .ready || phase == .typing {
+                HStack(spacing: 3) {
+                    Text(state.effectiveMode.title).font(.system(size: 12, weight: .medium))
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                }.foregroundStyle(state.effectiveMode == .drive ? P.hold : P.ink2)
+                    .frame(minHeight: 28)
+            } else {
+                Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(P.ink2).frame(width: 26, height: 22)
+            }
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(P.ink2).fixedSize()
+        .accessibilityLabel(tr("\(state.effectiveMode.title) · 更多操作", "\(state.effectiveMode.title) · More actions"))
+        .help(state.effectiveMode.note)
+    }
+
+    private var typeButton: some View {
+        icon("keyboard", tr("打字", "Type instead")) { session.send(.edit) }
+    }
+
+    private var dismiss: some View {
+        icon("xmark", tr("收起", "Dismiss")) { session.send(.dismiss) }
+    }
+
+    private func icon(_ symbol: String, _ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 15, weight: .medium)) }
+            .buttonStyle(SeedIconButton(size: 28)).accessibilityLabel(name).help(name)
+    }
+
+    private func decisionView(_ decision: BuddyModel.Confirm) -> some View {
+        let reduce = Theme.Motion.reduce
+        let spoken = state.live && decision.voice
+        let declineLean = session.decisionBias == .decline
+        let allowLean = session.decisionBias == .allow
+        let jelly: Animation? = reduce ? nil : .spring(response: 0.28, dampingFraction: 0.62)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                markSlot
+                Text(tr("请你决定", "Your decision")).font(T.headline)
+                    .foregroundStyle(P.hold)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(P.warning, in: Capsule())
+                if recording && !decision.voice { Image(systemName: "mic.fill").foregroundStyle(P.success).accessibilityLabel(tr("麦克风开", "Microphone on")) }
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                    let seconds = Int(decision.remaining(at: BuddyModel.now).rounded(.up))
+                    Text(decision.hoverStart == nil
+                         ? tr("\(seconds) 秒后自动拒绝", "Auto-decline in \(seconds) s")
+                         : tr("已暂停，剩余 \(seconds) 秒", "Paused, \(seconds) s left"))
+                        .monospacedDigit().font(T.callout).foregroundStyle(P.hold)
+                }
+                Button { session.send(.stop) } label: {
+                    Text(tr("停止", "Stop")).font(T.caption).foregroundStyle(P.danger)
+                        .padding(.horizontal, 8).frame(height: 24)
+                        .background(P.negative, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(tr("停止任务并关麦，也可以连按两次 Esc", "Stop the task and microphone. Esc twice also stops."))
+                .accessibilityLabel(tr("停止任务并关麦", "Stop the task and microphone"))
+            }
+            ScrollView {
+                Text(decision.summary).font(.system(size: 16.5, weight: .semibold)).lineSpacing(4.5)
+                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 14)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .bottom) {
+                if session.size.height >= IslandPhase.approval.size.height - 2 {
+                    LinearGradient(colors: [P.surface.opacity(0), P.surface], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 16)
+                        .allowsHitTesting(false)
+                }
+            }
+            if state.live && !decision.voice {
+                Text(tr("这次操作不支持语音确认", "Voice confirmation is unavailable for this action"))
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+            HStack(spacing: 10) {
+                if spoken {
+                    if state.menuBarMicWarning != nil {
+                        Label(tr("未收到声音", "No microphone audio"), systemImage: "mic.slash.fill")
+                            .font(T.headline).foregroundStyle(P.danger)
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "mic.fill").foregroundStyle(P.success)
+                            Text(tr("说「允许本次」或「拒绝」", "Say “allow once” or “reject”"))
+                                .font(.system(size: 15, weight: .medium)).foregroundStyle(P.ink)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Button { state.decline(decision) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                        if !spoken { Text(tr("拒绝", "Decline")).font(T.headline) }
+                    }
+                    .frame(maxWidth: .infinity).frame(width: spoken ? 36 : nil, height: 36)
+                    .foregroundStyle(declineLean ? P.danger : P.ink)
+                    .background(declineLean ? P.negative : P.surfaceSunken, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(declineLean ? P.danger : P.hairlineStrong, lineWidth: declineLean ? 1.5 : 0.75))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("拒绝", "Decline")).help(tr("拒绝", "Decline"))
+                .scaleEffect(reduce ? 1 : (declineLean ? 1.03 : allowLean ? 0.97 : 1))
+                .offset(x: reduce ? 0 : (declineLean ? -2 : 0))
+                .onHover { inside in session.send(inside ? .biasLeft : .clearBias) }
+                .focusable().focused($declineFocused)
+                .onChange(of: session.decisionFocusRequest) { _, _ in declineFocused = true }
+
+                Button {
+                    let kind = NSApp.currentEvent?.type
+                    state.approve(decision, source: kind == .keyDown || kind == .keyUp ? .key : .click)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                        if !spoken { Text(tr("允许本次", "Allow once")).font(T.headline) }
+                    }
+                    .frame(maxWidth: .infinity).frame(width: spoken ? 36 : nil, height: 36)
+                    .foregroundStyle(.white)
+                    .background(P.brand, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(allowLean ? Color.white.opacity(0.65) : .clear, lineWidth: 1.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("允许本次", "Allow once")).help(tr("允许本次", "Allow once"))
+                .scaleEffect(reduce ? 1 : (allowLean ? 1.035 : declineLean ? 0.97 : 1))
+                .offset(x: reduce ? 0 : (allowLean ? 2 : 0))
+                .onHover { inside in session.send(inside ? .biasRight : .clearBias) }
+            }
+            .animation(jelly, value: session.decisionBias)
+        }
+        .id(decision.start)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: tr("允许本次", "Allow once")) { state.approve(decision, source: .accessibility) }
+        .accessibilityAction(named: tr("拒绝", "Decline")) { state.decline(decision) }
+    }
+}

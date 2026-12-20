@@ -131,8 +131,8 @@ struct SpeechRecognitionSection: View {
             }
             PreferenceHint(note)
             if !models.available || models.needsRuntime {
-                PreferenceHint(tr("本机转写需要 Python 3.12 或 3.13 和语音组件。可使用完整磁盘映像，或在源码目录运行 make app。",
-                                  "Local speech needs Python 3.12 or 3.13 and the speech runtime. Use the full disk image or run make app in the source folder."), color: P.hold)
+                PreferenceHint(tr("本机转写需安装语音组件（Python 3.12/3.13）",
+                                  "Local speech needs Python 3.12 or 3.13 and the speech runtime."), color: P.hold)
             }
             ForEach(LocalSpeechModel.all) { m in
                 Rectangle().fill(P.hairline).frame(height: 0.8)
@@ -185,10 +185,9 @@ struct SpeechRecognitionSection: View {
     var note: String {
         if let refusal = state.doubaoLiveRefusal { return refusal.full }
         if !state.speechModel.isEmpty || state.voiceLocal || state.voiceStaysLocal {
-            return tr("录音由本机处理，转写文字发给模型。连续语音需要传输音频，因此保持关闭。",
-                      "Audio stays on this Mac. Your model still receives the words. Live is off because it streams your voice to its model.")
+            return tr("当前录音留在本机，连续语音已关闭。", "Recordings stay on this Mac. Live is off. ") + state.liveAudioNote
         }
-        return tr("语音会发给云端。可从 Hugging Face 下载模型，改为在本机转写。",
-                  "Your voice goes to a cloud service. Download a model from Hugging Face to transcribe locally.")
+        return tr("音频发往云端；下载下方模型可改在本机转写",
+                  "Audio goes to the cloud; download a model below to transcribe locally.")
     }
 }

@@ -1,20 +1,7 @@
 import Foundation
 
-/// The first-run flow as a pure state machine, so its gates are tested.
-///
-/// Three steps on screen (Agent, Permissions, Voice), then an optional
-/// practice run. The Agent tab has two pages: pick the agent, then what is
-/// sent and to whom, because who receives data depends on the agent.
-///
-/// Two pages are gates that Skip never passes:
-/// - `share`: the disclosure (what is sent, and to whom). Nothing moves past
-///   it until the consent covers every company that would receive data.
-/// - `permissions`: Accessibility, Screen Recording, Microphone. Continue works
-///   without a grant, because macOS cannot be forced and each one can be
-///   turned on later. When all three are already allowed it is passed over
-///   (counted as shown): finished setup is never asked again.
-/// The only thing that may send a frame (the dry run on your own screen on
-/// the practice page) comes after both, and needs the consent at that moment.
+/// The last three identifiers remain readable for saved progress and offline
+/// fixtures. The sharing page now presents both gates together.
 public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     case agent, share, permissions, voice, practice
 
@@ -31,15 +18,7 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
         }
     }
 
-    /// The tab this page belongs to; the practice page has none.
-    public var tab: OnboardingTab? {
-        switch self {
-        case .agent, .share: return .agent
-        case .permissions: return .permissions
-        case .voice: return .voice
-        case .practice: return nil
-        }
-    }
+    public var tab: OnboardingTab? { self == .agent ? .agent : .permissions }
 
     /// Saved between launches (`OnboardingFlow.resume`). Stable words, not raw values.
     public var key: String {
@@ -61,17 +40,13 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     public var isGate: Bool { self == .share || self == .permissions }
 }
 
-/// The three steps shown at the top of every page.
 public enum OnboardingTab: Int, CaseIterable, Sendable {
-    case agent, permissions, voice
+    case agent, permissions
 
-    public var name: String {
-        switch self {
-        case .agent: return "Agent"
-        case .permissions: return "Permissions"
-        case .voice: return "Voice"
-        }
-    }
+    @available(*, deprecated, renamed: "permissions")
+    public static var voice: Self { .permissions }
+
+    public var name: String { self == .agent ? "Model & API key" : "Permissions & sharing" }
 
     public var number: Int { rawValue + 1 }
 }
@@ -97,43 +72,23 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     public init(step: OnboardingStep = .agent) {
         self.step = step
-        seen = [step]
+        seen = step == .share ? [.share, .permissions] : [step]
     }
 
     public static let tabCount = OnboardingTab.allCases.count
 
-    /// "Step 2 of 3", or "Practice" after the three steps.
     public var position: String {
-        guard let tab = step.tab else { return "Practice, optional" }
-        return "Step \(tab.number) of \(Self.tabCount)"
+        "Step \(step == .agent ? 1 : 2) of \(Self.tabCount)"
     }
 
     public var canGoBack: Bool { step != .agent && !finished }
+    public var canSkip: Bool { step == .agent && !finished }
 
-    /// Skip is offered on the agent page (it lands on the disclosure) and on
-    /// Voice (it lands on the practice page). Never on a gate, and not on the
-    /// practice page, whose Done already finishes.
-    public var canSkip: Bool { (step == .agent || step == .voice) && !finished }
-
-    /// May the user leave this page forward?
     public func canContinue(_ f: Facts) -> Bool {
-        guard !finished else { return false }
-        switch step {
-        case .share: return f.consentCovered
-        case .practice: return canFinish(f)
-        default: return true
-        }
+        !finished && (step == .agent || canFinish(f))
     }
 
-    /// The first look on the agent page: an instant command ("scroll down")
-    /// in a dry run, before the disclosure and before any permission, so a new
-    /// user sees SeedDive work first. It is the one session allowed before the
-    /// consent because nothing can leave the Mac: the app starts its own brain
-    /// on this Mac with the Demo model and no keys, the session captures
-    /// nothing (blank frames, no microphone, no input tap) and the instant
-    /// command runs before any model call. So it is offered only when the app
-    /// can start that brain itself (auto-start on, a local brain address) and
-    /// no session is open; a brain it did not start is never used for it.
+    /// Legacy offline demo only. Never use an existing or remote brain.
     public static func firstLookAllowed(autoStartBrain: Bool, brainURL: String, sessionOpen: Bool) -> Bool {
         autoStartBrain && BrainLaunch.localEndpoint(brainURL) != nil && !sessionOpen
     }
@@ -141,85 +96,56 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// The model the first look's brain runs: scripted, no key, no network.
     public static let firstLookProvider = "Demo"
 
-    /// May anything be sent (a frame, audio, a request to the model)? Only
-    /// after the share page was shown and with the consent covering everyone.
+    /// Setup itself never sends a frame. Consent must still cover the current model.
     public func maySend(_ f: Facts) -> Bool {
-        f.consentCovered && seen.contains(.share) && step > .share
+        finished && canFinish(f)
     }
 
-    /// Done needs the consent and the permissions page shown (or passed over
-    /// because everything was already allowed).
     public func canFinish(_ f: Facts) -> Bool {
-        f.consentCovered && seen.contains(.share) && seen.contains(.permissions)
+        step == .share && f.consentCovered && seen.contains(.share) && seen.contains(.permissions)
     }
 
-    /// Can a page be entered from here with these facts? Everything after the
-    /// share page needs the consent.
     public func canEnter(_ s: OnboardingStep, _ f: Facts) -> Bool {
         s <= .share || (f.consentCovered && seen.contains(.share))
     }
 
-    private mutating func go(_ s: OnboardingStep) {
-        step = s
-        seen.insert(s)
-    }
-
-    /// Continue. On the last page it finishes. Returns false when refused.
-    /// Leaving the disclosure with every permission already allowed goes
-    /// straight to Voice: the permissions page has nothing left to do.
     @discardableResult
     public mutating func next(_ f: Facts) -> Bool {
         guard canContinue(f) else { return false }
-        guard var n = OnboardingStep(rawValue: step.rawValue + 1) else {
+        if step == .agent {
+            step = .share
+            seen.formUnion([.share, .permissions])
+        } else {
             finished = true
-            return true
         }
-        guard canEnter(n, f) else { return false }
-        if n == .permissions && f.permissionsGranted {
-            seen.insert(.permissions)
-            n = .voice
-        }
-        go(n)
         return true
     }
 
     @discardableResult
     public mutating func back() -> Bool {
-        guard canGoBack, let p = OnboardingStep(rawValue: step.rawValue - 1) else { return false }
-        go(p)
+        guard canGoBack else { return false }
+        step = .agent
+        seen.insert(.agent)
         return true
     }
 
-    /// Where Skip goes: the next gate, else the practice page. Never past a gate.
-    public func skipTarget(_ f: Facts) -> OnboardingStep? {
-        guard canSkip else { return nil }
-        return OnboardingStep.allCases.first { $0 > step && $0.isGate } ?? .practice
-    }
+    public func skipTarget(_ f: Facts) -> OnboardingStep? { canSkip ? .share : nil }
 
     @discardableResult
     public mutating func skip(_ f: Facts) -> Bool {
-        guard let target = skipTarget(f), canEnter(target, f) else { return false }
-        go(target)
-        return true
+        canSkip && next(f)
     }
 
-    /// A flow that reached `step` through every page before it, with the
-    /// consent given (screenshots and previews).
     public static func walked(to step: OnboardingStep) -> OnboardingFlow {
-        var f = OnboardingFlow()
-        while f.step < step, f.next(Facts(consentCovered: true)) {}
-        return f
+        resume(saved: step.key, Facts(consentCovered: true))
     }
 
-    /// Where a first run left off (`saved` is `OnboardingStep.key`), reached
-    /// through the same moves and gates as by hand: without the consent it
-    /// stops at the disclosure, and allowed permissions are passed over. A
-    /// relaunch after macOS asked to quit and reopen (Screen Recording) lands
-    /// back on the page the user was on, with nothing finished asked again.
+    /// A restart (including macOS permission changes) never implies agreement.
     public static func resume(saved: String?, _ f: Facts) -> OnboardingFlow {
         var flow = OnboardingFlow()
-        guard let target = saved.flatMap(OnboardingStep.init(key:)) else { return flow }
-        while flow.step < target, flow.next(f) {}
+        if let target = saved.flatMap(OnboardingStep.init(key:)), target != .agent {
+            flow.next(f)
+        }
         return flow
     }
 }

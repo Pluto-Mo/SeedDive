@@ -1,6 +1,7 @@
 import Combine
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import FreefallClient
 @testable import FreefallCore
@@ -261,6 +262,116 @@ import Testing
             #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty, "\(name)")
             #expect(recorded(s).isEmpty, "\(name)")
             #expect(s.executor.postedCount == 0, "\(name)")
+        }
+    }
+}
+
+@Suite(.serialized) struct IslandPointTests {
+    @MainActor @Test func hiddenBetweenTargetsWithoutStoppingDispatch() async throws {
+        let (session, overlay) = FlightDispatchTests().session()
+        let model = overlay.model
+        overlay.islandMode = true
+        for state in [BuddyState.idle, .listening, .thinking, .working, .done] {
+            model.state = state
+            model.say("回答")
+            model.advance(pointer: CGPoint(x: 40, y: 50))
+            #expect(!model.showsPointer)
+        }
+        model.state = .working
+        var result: ExecOutcome?
+        session.events.commandDone = { _, out in result = out }
+        session.queue = [WireCommand(cmdID: "point", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
+        session.pump()
+        let target = CGPoint(x: 900.5, y: 500.5) // center of the mapped pixel
+        var end = BuddyModel.now
+        if let flight = model.flight {
+            model.advance(pointer: .zero, now: flight.startTime + flight.duration / 2)
+            #expect(model.showsPointer && model.pose.tip != target)
+            end = flight.startTime + flight.duration
+        }
+        model.advance(pointer: .zero, now: end + 0.01)
+        #expect(model.showsPointer && model.pose.tip == target)
+        model.advance(pointer: .zero, now: end + 0.3)
+        #expect(!model.showsPointer)
+        await FlightDispatchTests().waitUntil { result != nil }
+        #expect(result?.ok == true && result?.via == "dry-run")
+        #expect(session.executor.postedCount == 0)
+    }
+
+    @MainActor @Test func explicitPointHoldsEvenWhenIdle() throws {
+        let overlay = OverlayController(model: BuddyModel(initialPointer: .zero))
+        overlay.islandMode = true
+        let model = overlay.model
+        let target = CGPoint(x: 230, y: 140)
+        model.point(to: target, hold: 1)
+        let end = try #require(model.holdUntil)
+        model.advance(pointer: .zero, now: end - 0.5)
+        model.advance(pointer: .zero, now: end - 0.1)
+        #expect(model.showsPointer && model.pose.tip == target)
+        model.advance(pointer: .zero, now: end + 0.01)
+        #expect(!model.showsPointer)
+    }
+
+    @MainActor @Test func switchingReleasesClicksAndPreservesCountdownAndInk() throws {
+        let overlay = OverlayController(model: BuddyModel(initialPointer: .zero))
+        let model = overlay.model
+        let store = overlay.drawing.store
+        let rect = CGRect(x: 20, y: 20, width: 100, height: 40)
+        let answer = DrawItem(spec: DrawSpec(shape: .answer, text: "Answer"), place: DrawPlacement(rect: rect), start: BuddyModel.now)
+        try store.add(answer)
+        try store.add(DrawItem(spec: DrawSpec(shape: .box), place: DrawPlacement(rect: rect), start: BuddyModel.now))
+        store.cardFrames[answer.id] = rect
+        model.pillRect = rect
+        var decisions: [Bool] = []
+        model.onConfirm = { _, approved in decisions.append(approved) }
+        model.requestConfirm(id: "approval", summary: "Review", countdown: 5)
+        model.hoverConfirm(true)
+        #expect(model.showsPointer)
+        overlay.islandMode = true
+        #expect(model.pillRect == nil && !model.showsPointer)
+        #expect(store.items.map(\.spec.shape) == [.answer, .box] && store.cardFrames[answer.id] == rect)
+        try store.add(DrawItem(spec: DrawSpec(shape: .answer, text: "新回答"), place: DrawPlacement(rect: rect), start: BuddyModel.now))
+        #expect(store.board.items.count == 2)
+        #expect(store.items.last?.spec.text == "新回答" && store.cardFrames[answer.id] == nil)
+        let pending = try #require(model.confirm)
+        #expect(pending.hoverStart == nil && decisions.isEmpty)
+        model.advance(pointer: .zero, now: pending.start + pending.pausedFor + 5.1)
+        #expect(decisions == [false] && model.confirm == nil)
+        overlay.islandMode = false
+        #expect(model.showsPointer && store.items.count == 2)
+    }
+
+    @MainActor @Test func renderedOverlayContainsOnlyTheTarget() throws {
+        let model = BuddyModel(initialPointer: CGPoint(x: 40, y: 40))
+        let overlay = OverlayController(model: model)
+        overlay.islandMode = true
+        model.transcript("正在听")
+        model.set(state: .listening)
+
+        func paintedBounds(_ scheme: ColorScheme) throws -> CGRect {
+            let view = OverlayRootView(model: model, origin: .zero, size: CGSize(width: 320, height: 200))
+            let image = try #require(ImageRenderer(content: view.environment(\.colorScheme, scheme)).cgImage)
+            let context = try #require(CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8,
+                                                 bytesPerRow: 1280, space: CGColorSpaceCreateDeviceRGB(),
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 320, height: 200))
+            let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            var bounds = CGRect.null
+            for i in 0..<(320 * 200) where pixels[i * 4 + 3] > 0 {
+                bounds = bounds.union(CGRect(x: i % 320, y: i / 320, width: 1, height: 1))
+            }
+            return bounds
+        }
+
+        #expect(try paintedBounds(.light).isNull)
+        model.requestConfirm(id: "a", summary: "Approve", countdown: 20)
+        #expect(try paintedBounds(.dark).isNull)
+        model.point(to: CGPoint(x: 70, y: 60))
+        model.advance(pointer: .zero, now: BuddyModel.now + 1)
+        for scheme in [ColorScheme.light, .dark] {
+            let bounds = try paintedBounds(scheme)
+            #expect(bounds.contains(CGPoint(x: 72, y: 62)))
+            #expect(CGRect(x: 68, y: 58, width: 21, height: 21).contains(bounds))
         }
     }
 }

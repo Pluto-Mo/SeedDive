@@ -38,7 +38,7 @@ enum Shots {
                 state.chatgptSignIn = .chatgpt
                 state.keyIsSaved = { _ in false }
             }
-            let host = NSHostingView(rootView: PopoverView(state: state)
+            let host = NSHostingView(rootView: AgentIsland(state: state)
                 .background(P.surface)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
@@ -107,6 +107,8 @@ enum Shots {
             step("a3", "click 852 116", tr("确认并点击搜索", "Pressed Search"), .done, [90, 40, 410, 3260, 120, 100], waited: 3000),
             step("a4", tr("check \"林小满\"", "check \"Results for Lin\""), tr("检查匹配结果", "Confirmed one result"), .done, [60, 30, 300, 0, 0, 70]),
         ]
+        t1.steps[2].applicationName = tr("通讯录", "Contacts")
+        t1.approvals = [HistoryApproval(commandID: "a3", action: .click, date: now.addingTimeInterval(-594))]
         let t2 = TaskRecord(id: "7", title: tr("在访达重命名季度汇报", "Rename the Q4 deck in Finder"), state: "done", started: now.addingTimeInterval(-7200), ended: now.addingTimeInterval(-7186), mode: "background")
         let t3 = TaskRecord(id: "6", title: tr("在邮件中查找酒店发票", "Find the Kitehouse invoice in Mail"), state: "done", started: now.addingTimeInterval(-14400), ended: now.addingTimeInterval(-14378), mode: "dry-run")
         let t4 = TaskRecord(id: "5", title: tr("预约周四下午的评审会", "Book Thursday 3 pm with Sam"), state: "stopped", started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89991), mode: "background")

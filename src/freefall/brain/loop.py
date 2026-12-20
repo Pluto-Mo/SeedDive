@@ -478,6 +478,7 @@ class Brain:
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
         self.transcript: list[str] = []
+        self.guide_selection: Callable[[], tuple[Frame, tuple[tuple[int, int], ...]] | None] | None = None
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
@@ -1774,6 +1775,18 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        points = None
+        if self.cfg.guide and self.guide_selection:
+            selection = self.guide_selection()
+            self.guide_selection = None
+            if selection:
+                selected, points = selection
+                if selected is not frame:
+                    self.table = None  # the current AX table may describe different content
+                frame = selected
+                frames = [frame]
+            else:
+                points = ()
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -1816,7 +1829,7 @@ class Brain:
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
-        context = build_context(**parts)
+        context = build_context(**parts, guide_points=points)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}

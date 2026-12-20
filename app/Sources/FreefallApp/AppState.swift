@@ -11,11 +11,13 @@ struct Step: Identifiable, Codable, Equatable {
     enum Status: String, Codable { case done, active, waiting, todo, failed }
     var id: String  // cmd_id
     var line: String
-    var text: String  // plain words: "Typed \"Jev\""
+    var text: String  // localized action, without input values
     var status: Status
     var ok = true
     var via = ""
     var see: Double?, send: Double?, think: Double?, act: Double?, app: Double?, check: Double?
+    var applicationName: String?
+    var result: String?
     var waitedMs: Double?  // confirmation wait inside Act
     var totalMs: Double { [see, send, think, act, app, check].compactMap { $0 }.reduce(0, +) }
 }
@@ -34,11 +36,24 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var mode: String
     var notes: [String] = []
     var steps: [Step] = []
+    var approvals: [HistoryApproval]?
+    var needsInput: Bool?
+    /// Keep the decision and its immediate context on screen even when the
+    /// remaining plan contains more steps than the small panel can show.
+    var visibleActivitySteps: ArraySlice<Step> {
+        let limit = 4
+        guard state == "active",
+              let center = steps.firstIndex(where: { $0.status == .waiting })
+                ?? steps.firstIndex(where: { $0.status == .active }) else { return steps.suffix(limit) }
+        let start = max(0, min(center - 2, steps.count - limit))
+        return steps[start..<min(start + limit, steps.count)]
+    }
+
     var duration: Double? {
         if let ended { return ended.timeIntervalSince(started) }
         return state == "active" ? Date().timeIntervalSince(started) : nil
     }
-    var landed: Bool { state == "done" }
+    var landed: Bool { state == "done" && needsInput != true }
 
     var historyStatus: (glyph: Step.Status, label: String) {
         switch state {
@@ -73,13 +88,14 @@ enum TaskBook {
         let key = run(session: session, task: t.task_id)
         if let i = tasks.firstIndex(where: { $0.run == key }) {
             tasks[i].state = t.state
+            tasks[i].needsInput = t.needs_input
             tasks[i].title = t.title
             if let n = t.notes { tasks[i].notes = n }
             if t.state == "done" || t.state == "stopped" { tasks[i].ended = tasks[i].ended ?? now }
         } else {
             let ended: Date? = t.state == "done" || t.state == "stopped" ? now : nil
             tasks.insert(TaskRecord(id: UUID().uuidString, run: key, title: t.title, state: t.state, started: now, ended: ended,
-                                    mode: mode, notes: t.notes ?? []), at: 0)
+                                    mode: mode, notes: t.notes ?? [], needsInput: t.needs_input), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)
     }
@@ -187,7 +203,7 @@ final class AppState: ObservableObject {
             }
         }
     }
-    @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
+    @Published var brainURL: String { didSet { if brainURL != oldValue { cancelLiveStart() }; defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String {
         willSet { if provider != newValue { endDoubaoLive(next: BrainLaunch.spec(provider: newValue, model: model)) } }
         didSet {
@@ -228,7 +244,7 @@ final class AppState: ObservableObject {
                 return
             }
             defaults.set(countdown, forKey: "countdown")
-            session?.confirmCountdown = Double(countdown)
+            session?.confirmCountdown = confirmationWait
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
@@ -251,7 +267,7 @@ final class AppState: ObservableObject {
     @Published var cursorSpeed: Theme.Buddy.Speed {
         didSet { defaults.set(cursorSpeed.rawValue, forKey: "cursorSpeed"); Theme.Buddy.speed = cursorSpeed }
     }
-    @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
+    @Published var onboarded: Bool { didSet { if onboarded != oldValue { cancelLiveStart() }; defaults.set(onboarded, forKey: "onboarded") } }
     /// `screen` (default): the whole display goes to the model. `app`: Private
     /// mode, only `privateApp`'s windows.
     @Published var captureMode: CaptureMode { didSet { defaults.set(captureMode.rawValue, forKey: "captureMode"); captureChanged(oldValue != captureMode) } }
@@ -261,7 +277,7 @@ final class AppState: ObservableObject {
     /// the model to a company not in it asks again before any frame or audio
     /// goes there.
     @Published var consent: Disclosure.Consent {
-        didSet { defaults.set(consent.stored, forKey: "disclosureRecipients") }
+        didSet { if consent != oldValue { cancelLiveStart() }; defaults.set(consent.stored, forKey: "disclosureRecipients") }
     }
     /// Live was asked for, but its company is not accepted yet: the
     /// disclosure names it, and accepting turns Live on.
@@ -277,16 +293,18 @@ final class AppState: ObservableObject {
         if name == "Alibaba Cloud" { return "阿里云（千问）" }
         return name
     }
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    var shownRecipients: [String] { recipients(includeLive: live || wantsLive || (needsDisclosure && automaticIslandVoice)) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) }
     /// Set when something wanted to connect before the disclosure was accepted.
-    @Published var needsDisclosure = false
+    @Published var needsDisclosure = false {
+        didSet { if needsDisclosure { cancelLiveStart() } }
+    }
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
 
-    @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
+    @Published var autoStartBrain: Bool { didSet { if autoStartBrain != oldValue { cancelLiveStart() }; defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
     /// Off by default: until it is on, or the user clicks "Check for Updates...",
     /// SeedDive makes no update request. It only tells; it never downloads by itself.
@@ -298,7 +316,7 @@ final class AppState: ObservableObject {
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
     /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
-    @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
+    @Published var voiceLocal: Bool { didSet { if voiceLocal != oldValue { cancelLiveStart() }; defaults.set(voiceLocal, forKey: "voiceLocal") } }
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -349,6 +367,7 @@ final class AppState: ObservableObject {
     /// Shortcuts, microphone and memory (one JSON value in UserDefaults).
     @Published var companion: CompanionSettings {
         didSet {
+            if companion.microphoneUID != oldValue.microphoneUID { cancelLiveStart() }
             companion.save(to: defaults)
             if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open {
                 shortcutsChanged?()
@@ -373,6 +392,18 @@ final class AppState: ObservableObject {
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
     @Published var answerIsProblem = false
+    private(set) var inputProblem: InputReadiness.Problem?
+    var problemDescription: String? {
+        guard answerIsProblem, let problem = inputProblem, problem.full == answer else { return answer }
+        let message: String
+        switch problem.id {
+        case "screen-recording": message = "请在「系统设置 → 隐私与安全」中允许 SeedDive 录制屏幕，然后重新打开 SeedDive。"
+        case "accessibility": message = "请在「系统设置 → 隐私与安全」中允许 SeedDive 使用辅助功能。指令未发送。"
+        case "microphone": message = "麦克风不可用。可以直接打字，或在「系统设置 → 隐私与安全」中检查麦克风权限。"
+        default: return answer
+        }
+        return tr(message, problem.full)
+    }
     /// Tries the brain again by itself after the connection drops.
     let reconnectPolicy = ReconnectPolicy()
     /// The try in progress after a drop; 0 when connected or not recovering.
@@ -383,12 +414,26 @@ final class AppState: ObservableObject {
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
 
-    @Published var status: ConnectionStatus = .off
-    @Published var label: BuddyState = .idle
-    @Published var tasks: [TaskRecord] = []
-    @Published var draft = ""
+    @Published var status: ConnectionStatus = .off {
+        didSet {
+            if status != .connecting && status != .connected { cancelLiveStart() }
+        }
+    }
+    @Published var label: BuddyState = .idle {
+        didSet { if menuBarActivity.isActive { cancelLiveStart() } }
+    }
+    @Published var tasks: [TaskRecord] = [] {
+        didSet { if awaitingLiveStart && current != nil { cancelLiveStart() } }
+    }
+    @Published var draft = "" { didSet { if !draft.isEmpty { cancelLiveStart() } } }
     @Published var listening = false
-    @Published var live = false
+    @Published var turnProgress: TurnProgress = .idle
+    var progressTimer: DispatchWorkItem?
+    static let liveConfirmationSeconds = 30
+    var confirmationWait: Double { Double(live ? Self.liveConfirmationSeconds : countdown) }
+    @Published var live = false {
+        didSet { session?.confirmCountdown = confirmationWait }
+    }
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
     @Published var speechModel: String {
@@ -399,9 +444,16 @@ final class AppState: ObservableObject {
             brainSettingsChanged()
         }
     }
-    @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
+    @Published var liveProvider: String { didSet { if liveProvider != oldValue { cancelLiveStart() }; defaults.set(liveProvider, forKey: "liveProvider") } }
+    /// A realtime stream needs its own opt-in. Never inherit it from the clip provider.
+    @Published var realtimeOnWake: String? {
+        didSet {
+            if realtimeOnWake != oldValue { cancelLiveStart() }
+            defaults.set(realtimeOnWake, forKey: "realtimeOnWake")
+        }
+    }
     /// Keep the previous realtime choice when leaving the Doubao planner.
-    @Published var doubaoLive: Bool { didSet { defaults.set(doubaoLive, forKey: "doubaoLive") } }
+    @Published var doubaoLive: Bool { didSet { if doubaoLive != oldValue { cancelLiveStart() }; defaults.set(doubaoLive, forKey: "doubaoLive") } }
     var usesDoubaoLive: Bool { doubaoLive && LiveProviders.isDoubao(providerSpec) }
     var selectedLiveProvider: String {
         if provider == Bailian.name { return Bailian.live }
@@ -411,20 +463,63 @@ final class AppState: ObservableObject {
     var singlePlatform: Bool { usesArk || provider == Bailian.name }
     var needsTarget: Bool { captureMode == .app && sharedApp == nil }
     @Published var arkFrameReady = false
-    @Published var arkCaptureIssue: String?
+    @Published var arkCaptureIssue: String? { didSet { if arkCaptureIssue != nil { cancelLiveStart() } } }
     @Published var liveReady = false
     @Published var micBars: Int?
     @Published var barDetail = ""
     @Published var settingsPane: SettingsView.Pane? = .general
     var showSettings: (SettingsView.Pane) -> Void = { _ in }
-    var showBar: () -> Void = {}
-    var hideBar: () -> Void = {}
+    var showHistory: () -> Void = {}
     var releaseCommandFocus: () -> Void = {}
-    var barHidden = false
     var arkPermissionNote: String? { disclosureAccepted ? nil : tr("请先确认画面和语音的数据去向。", "Confirm who receives your screen and voice first.") }
     func retryArkAccess() { barDetail = ""; connect() }
-    func minimizeBar() { stop(); barHidden = true; hideBar() }
-    func revealBar() { barHidden = false; showBar() }
+    @Published private(set) var pendingDecision: BuddyModel.Confirm?
+
+    func decline(_ displayed: BuddyModel.Confirm) {
+        guard let current = overlay.model.confirm, current.id == displayed.id,
+              current.start == displayed.start else { return }
+        overlay.model.answerConfirm(false)
+    }
+
+    /// Resolve only the request the person actually saw, using the original
+    /// executor guard for synthetic input and the half-second settling period.
+    func approve(_ displayed: BuddyModel.Confirm, source: BuddyModel.ConfirmSource) {
+        guard source != .program, source != .voice, let current = overlay.model.confirm,
+              current.id == displayed.id, current.start == displayed.start,
+              current.remaining(at: BuddyModel.now) > 0 else { return }
+        overlay.model.answerConfirm(true, source: source)
+    }
+
+    var canStop: Bool {
+        current != nil || pendingDecision != nil || menuBarActivity.isActive || awaitingLiveStart || live || listening || wantsLive || !pendingText.isEmpty
+    }
+
+    var canReturnToGuide: Bool {
+        (effectiveMode == .background || effectiveMode == .drive)
+            && (current != nil || pendingDecision != nil || !pendingText.isEmpty || menuBarActivity.displayLabel == .working
+                || menuBarActivity.displayLabel == .thinking || menuBarActivity.displayLabel == .waiting)
+    }
+
+    var waitingForDecision: Bool {
+        pendingDecision != nil || (status == .connected &&
+            (label == .waiting || current?.steps.contains { $0.ok && $0.status == .waiting } == true))
+    }
+
+    // A task label alone never authorizes an action.
+    var decisionHint: String {
+        tr("请在 Agent Island 中核对操作", "Review the request in Agent Island")
+    }
+
+    func useReplyAsDraft() {
+        guard draft.isEmpty, !answerIsProblem, let answer, !answer.isEmpty else { return }
+        draft = answer
+    }
+
+    func takeBackControl() {
+        stop()
+        mode = .guide
+    }
+
 
     func retireCurrentSession() {
         if TaskBook.retire(session: brainSession, in: &tasks) {
@@ -443,6 +538,9 @@ final class AppState: ObservableObject {
     }
 
     func cancelCaptureInput() {
+        progress(.idle)
+        cancelLiveStart()
+        if let decision = pendingDecision { decline(decision) }
         pendingText.removeAll()
         wantsLive = false
         if live { endLive(notify: false) }
@@ -524,9 +622,9 @@ final class AppState: ObservableObject {
     /// permission, records nothing, draws nothing on screen and stays silent.
     var quietSessions = false
     private(set) var pendingTicket = UUID()
-    var pendingText: [PendingText] = [] {
+    @Published var pendingText: [PendingText] = [] {
         didSet {
-            if pendingText.isEmpty { pendingTicket = UUID() }
+            if pendingText.isEmpty { pendingTicket = UUID() } else { cancelLiveStart() }
         }
     }
     var forcedMode: InputMode?
@@ -624,6 +722,7 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
+        realtimeOnWake = d.string(forKey: "realtimeOnWake")
         doubaoLive = d.bool(forKey: "doubaoLive")
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
@@ -648,6 +747,12 @@ final class AppState: ObservableObject {
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
+        // Follow decisions only, without refreshing every window at pointer frame rate.
+        overlay.model.$confirm.removeDuplicates()
+            .handleEvents(receiveOutput: { [weak self] decision in
+                if decision != nil { self?.cancelLiveStart() }
+            })
+            .assign(to: &$pendingDecision)
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
     }
@@ -763,7 +868,7 @@ final class AppState: ObservableObject {
             }
             let services = recipientNames
             let audio = voiceStaysLocal ? "语音留在本机，转写文字会随指令发送。"
-                : usesDoubaoLive ? "开启连续语音后，本机会在停顿时向火山方舟按句发送录音。"
+                : usesDoubaoLive ? "唤起小岛即开始倾听，停顿后按句发给火山方舟。"
                 : "使用云端语音时也会发送录音。"
             return "SeedDive 会把所选画面、控件文字和指令发给\(services)。\(audio)"
                 + (companion.memoryEnabled ? "已开启记忆，近期任务和偏好摘要也会随请求发送。" : "")
@@ -892,11 +997,12 @@ final class AppState: ObservableObject {
     /// Checks this app's own permissions for a request, records what it found
     /// for `seeddive-client doctor`, and returns the problem that stops the request.
     /// `--self-test` sessions use gray frames and ask for nothing, so nothing stops them.
-    func checkReadiness(for input: InputReadiness.Input) -> InputReadiness.Problem? {
+    func checkReadiness(for input: InputReadiness.Input, record: Bool = true) -> InputReadiness.Problem? {
         let permissions = currentPermissions()
-        recordStatus(permissions)
+        if record { recordStatus(permissions) }
         guard !quietSessions else { return nil }
-        return InputReadiness.blocking(permissions, for: input)
+        inputProblem = InputReadiness.blocking(permissions, for: input)
+        return inputProblem
     }
 
     /// The grants macOS reports, plus whether this session's capture just
@@ -908,8 +1014,16 @@ final class AppState: ObservableObject {
         return p
     }
 
+    // Security.framework can hold its process-wide lock while asking macOS
+    // for access. Even an attributes-only lookup would block the UI there.
+    var startingLocalService: Bool {
+        status == .connecting && autoStartBrain && session == nil && !quietSessions
+    }
+
     /// Writes the status file `seeddive-client doctor` reads (no keys, no text).
     func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
+        // Until the worker returns, keep the last truthful snapshot.
+        guard !startingLocalService else { return }
         let account = BrainLaunch.provider(named: provider).keyAccount
         let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
         recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
@@ -933,10 +1047,10 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        cancelLiveStart()
         arkFrameReady = false
         liveReady = false
         arkCaptureIssue = nil
-        if !usesArk { hideBar() }
         reconnectWork?.cancel()  // a connect now replaces a scheduled retry
         reconnectWork = nil
         let attempt = UUID()
@@ -958,7 +1072,6 @@ final class AppState: ObservableObject {
             return
         }
         if usesArk && !quietSessions && !firstLook && onboarded {
-            if !barHidden { showBar() }
             if needsTarget { status = .off; return }
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
@@ -1034,6 +1147,7 @@ final class AppState: ObservableObject {
 
     /// A key or the model changed: restart the brain we started so it picks them up.
     func brainSettingsChanged() {
+        cancelLiveStart()
         // Before the consent (a brain left from the first look), never connect:
         // connect() would ask for the disclosure, and accepting it would start
         // a capturing session before the permissions page. Stop the brain; the
@@ -1047,7 +1161,6 @@ final class AppState: ObservableObject {
                 session = nil
                 status = .off
                 arkFrameReady = false
-                hideBar()
                 if onboarded { needsDisclosure = true; showDisclosure() }
             }
             if brainIsRunning() { stopOwnBrain() }
@@ -1096,6 +1209,7 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        let unsent = pendingText.filter { !$0.replay }
         pendingText.removeAll()
         if firstLook {
             firstLookState = .failed(why)
@@ -1105,6 +1219,9 @@ final class AppState: ObservableObject {
         if demo == .running {
             demo = .failed(why)
             forcedMode = nil  // the next session uses the mode the user picked
+        } else if !unsent.isEmpty {
+            if draft.isEmpty { draft = unsent.map(\.text).joined(separator: "\n") }
+            showProblem(tr("指令未发送。", "Request not sent. ") + why)
         }
     }
 
@@ -1135,7 +1252,7 @@ final class AppState: ObservableObject {
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
-        cfg.confirmCountdown = Double(countdown)
+        cfg.confirmCountdown = confirmationWait
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeFreefall
@@ -1162,6 +1279,7 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        s.confirmCountdown = confirmationWait
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -1209,6 +1327,7 @@ final class AppState: ObservableObject {
             } else if self.live {
                 self.endLive(notify: false)
             }
+            self.resumeLiveStart()
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
@@ -1228,10 +1347,15 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s, self.usesArk, !self.arkFrameReady else { return }
             self.arkFrameReady = true
             if self.barDetail == "画面就绪后，请再次开启麦克风。" || self.barDetail == "画面尚未就绪，请稍后再按住说话。" {
+                if self.answerIsProblem && self.answer == self.barDetail { self.answer = nil }
                 self.barDetail = ""
+            }
+            if self.answerIsProblem, let issue = self.arkCaptureIssue, self.answer?.hasPrefix(issue) == true {
+                self.answer = nil
             }
             self.arkCaptureIssue = nil
             guard self.disclosureAccepted else { return }
+            self.resumeLiveStart()
             let requests = self.pendingText
             self.pendingText.removeAll()
             requests.forEach { s.sendText($0.text, replay: $0.replay) }
@@ -1251,35 +1375,60 @@ final class AppState: ObservableObject {
             self.liveReady = l.on && self.live
             if self.live && self.usesDoubaoLive {
                 self.audioWatchLock.lock()
-                self.doubaoAudioSession = l.on && l.provider == LiveProviders.doubao ? s : nil
+                self.doubaoAudioSession = l.on && LiveProviders.isDoubao(l.provider) ? s : nil
                 self.audioWatchLock.unlock()
             }
-            if l.on && l.provider == LiveProviders.doubao {
-                self.liveDetail = tr("豆包 Seed 正在按句听写", "Doubao · speak, then pause")
+            if l.on && LiveProviders.isDoubao(l.provider) {
+                self.liveDetail = tr("豆包 Seed 正在按句听写", "Doubao: speak, then pause")
             } else {
-                self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+                self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "")，\(Int((l.fps ?? 1).rounded())) fps" }
             }
             if !l.on && self.live {
                 self.endLive(notify: false)
                 // endLive clears the overlay. Keep Doubao's refusal visible.
-                if self.usesDoubaoLive, l.provider == LiveProviders.doubao, let reason = l.error, !reason.isEmpty {
+                if self.usesDoubaoLive, LiveProviders.isDoubao(l.provider), let reason = l.error, !reason.isEmpty {
                     self.notify(CompanionNotice(short: "Doubao Live is off", full: reason), state: .error)
                 }
             }
+        }
+        var writtenTask: String?
+        s.events.guide = { [weak self, weak s] mark in
+            guard let self, let s, self.session === s else { return }
+            guard mark.kind == "answer", let text = mark.label else { return }
+            if s.overlay?.drawing.store.items.contains(where: { $0.spec.shape == .answer && $0.spec.text == text }) == true {
+                writtenTask = self.current?.id
+                self.answer = nil
+                self.answerIsProblem = false
+            } else { self.showAnswer(text) }
         }
         s.events.say = { [weak self, weak s] text in
             guard let self, let s, self.session === s else { return }
             self.demoSaid = text
             if self.usesArk { self.barDetail = text }
-            self.showAnswer(text)
+            // Keep the full written answer when a short spoken summary follows.
+            if let writtenTask, writtenTask == self.current?.id { return }
+            if s.presentSpokenAnswer(text) {
+                self.answer = nil
+                self.answerIsProblem = false
+            } else { self.showAnswer(text) }
         }
         s.events.liveActivity = { [weak self, weak s] activity in
             guard let self, let s, self.session === s, self.live, self.usesArk, activity.who == "user" else { return }
+            if activity.active { self.answer = nil; self.progress(.idle) }
             self.barDetail = activity.active ? "正在听你说…" : "正在理解语音和当前画面…"
         }
         s.events.label = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.label = BuddyState(label: l.label)
+            switch self.label {
+            case .paused: self.progress(.idle)
+            case .thinking where self.turnProgress != .failedStep: self.progress(.thinking)
+            case .listening, .idle:
+                if self.turnProgress == .working || self.turnProgress == .thinking || self.turnProgress == .waiting {
+                    self.progress(.idle)
+                }
+            default: break
+            }
             if self.label == .listening && ["正在听你说…", "正在理解语音和当前画面…"].contains(self.barDetail) {
                 self.barDetail = ""
             }
@@ -1290,6 +1439,22 @@ final class AppState: ObservableObject {
         s.events.task = { [weak self, weak s] t in
             guard let self, let s, self.session === s else { return }
             self.taskUpdated(t)
+        }
+        var pending: HistoryDecision?
+        s.events.confirmationShown = { [weak self, weak s] request in
+            guard let self, let s, self.session === s else { return }
+            pending = HistoryDecision(request, session: self.brainSession, tasks: self.tasks)
+        }
+        s.events.confirmationAnswered = { [weak self, weak s] id, approved in
+            guard let self, let s, self.session === s, pending?.id == id else { return }
+            defer { pending = nil }
+            if pending?.resolve(approved, session: self.brainSession, tasks: &self.tasks) == true {
+                HistoryStore.shared.save(self.tasks, session: self.brainSession)
+            }
+        }
+        s.events.commandBegan = { [weak self, weak s] _ in
+            guard let self, let s, self.session === s else { return }
+            self.progress(.working)
         }
         s.events.commandDone = { [weak self, weak s] c, out in
             guard let s, self?.session === s else { return }
@@ -1313,16 +1478,17 @@ final class AppState: ObservableObject {
 
     private func onSessionError(_ e: ErrorEvent) {
         if e.code == "insert" || e.code == "bad_event" { self.insertFinished(ok: false, dryRun: false) }
-        // The overlay shows the short line (ClientSession); when that
-        // line could not say it all, the card has the whole reason.
+        // A brief notice can temporarily cover a previous answer via the
+        // observed overlay state. Preserve that answer for copying afterwards.
         let n = CompanionNotice.error(code: e.code, message: e.message)
-        if n.full != n.short { self.showProblem(n.full) }
+        if n.full != n.short || answer == nil { showProblem(n.full) }
     }
 
     /// `replay`: History's "Replay in Dry-run". The title may have been written
     /// by the model or the Live model, so the brain starts it as a model task
     /// (origin "model") and it never becomes a remembered task or preference.
-    func ask(_ text: String, replay: Bool = false) {
+    func ask(_ text: String, replay: Bool = false, references: GuidePoints? = nil) {
+        cancelLiveStart()
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         // Name a missing permission now, instead of sending a request no frame can follow.
@@ -1336,8 +1502,13 @@ final class AppState: ObservableObject {
             releaseCommandFocus()
         }
         if let session, status == .connected, disclosureAccepted, !usesArk || arkFrameReady || quietSessions {
-            session.sendText(t, replay: replay)  // also resumes input after a stop
+            guard session.sendText(t, replay: replay, references: references) else {
+                showProblem(Self.pointingExpired)
+                return
+            }
+            if !replay { draft = "" }
         } else {
+            guard references == nil else { showProblem(Self.pointingExpired); return }
             // Sent once the session is up (the brain may take a few seconds to start).
             if usesArk && !quietSessions && !firstLook {
                 guard pendingText.isEmpty else {
@@ -1347,10 +1518,12 @@ final class AppState: ObservableObject {
                 let ticket = pendingTicket
                 DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.expirePending(ticket) }
             }
+            // Connection may fail synchronously. Clear before connecting so
+            // failPending can restore an unsent request without losing new edits.
+            if !replay { draft = "" }
             pendingText.append(PendingText(text: t, replay: replay))
             if status != .connecting && (status != .connected || !disclosureAccepted) { connect() }
         }
-        draft = ""
     }
 
     // MARK: - First-run dry run
@@ -1512,10 +1685,8 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.audioGeneration == gen else { return }
                 self.overlay.model.setMicLevel(lv)
-                if self.usesArk {
-                    let bars = min(5, max(0, Int(ceil((lv.isFinite ? min(1, max(0, lv)) : 0) * 7))))
-                    if self.micBars != bars { self.micBars = bars }
-                }
+                let bars = min(5, max(0, Int(ceil((lv.isFinite ? min(1, max(0, lv)) : 0) * 7))))
+                if self.micBars != bars { self.micBars = bars }
             }
         }
         mic.onChunk = { [weak self] c in
@@ -1528,13 +1699,14 @@ final class AppState: ObservableObject {
             if waitForDoubao {
                 // Local PCM proves the mic is working even before Live is ready.
                 // Never queue pre-ack audio for a later run or for push to talk.
+                let capturedAt = BuddyModel.now
                 self.noteAudio(gen, at: self.audioClock())
                 guard let accepted else { return }
                 DispatchQueue.main.async { [weak self, weak accepted] in
                     guard let self, let accepted, self.live, self.audioGeneration == gen,
                           self.session === accepted, self.doubaoAudioSession === accepted else { return }
                     self.audioSeq &+= 1
-                    accepted.sendAudio(c, seq: self.audioSeq)
+                    accepted.sendLiveMicrophone(c, seq: self.audioSeq, capturedAt: capturedAt)
                 }
                 return
             }
@@ -1686,15 +1858,78 @@ final class AppState: ObservableObject {
     }
 
     private func endDoubaoLive(next: String? = nil) {
+        cancelLiveStart()
         // Never switch an open mic into or out of the clip route on a settings change.
         guard usesDoubaoLive || (doubaoLive && LiveProviders.isDoubao(next)) else { return }
         wantsLive = false
         if live { endLive(notify: true) }
     }
 
+    // Only an explicit island invocation can arm this. A new connection,
+    // disclosure or user action must never inherit permission to start audio.
+    @Published private var liveStartDeadline: TimeInterval?
+    var awaitingLiveStart: Bool { liveStartDeadline != nil }
+    private var liveStartTimeout: DispatchWorkItem?
+
+    func cancelLiveStart() {
+        guard awaitingLiveStart else { return }
+        liveStartTimeout?.cancel()
+        liveStartTimeout = nil
+        liveStartDeadline = nil
+    }
+
+    var canInvokeLive: Bool {
+        onboarded && !firstLook && automaticIslandVoice && !canStop && !waitingForDecision
+    }
+
+    func invokeLive() {
+        guard canInvokeLive else { return }
+        if let refusal = doubaoLiveRefusal { notify(refusal, state: .error); return }
+        guard !needsTarget else { showSettings(.privacy); return }
+        guard consent.covers(recipients(includeLive: true)) else {
+            needsDisclosure = true
+            showDisclosure()
+            return
+        }
+        if status == .connected, session != nil, !usesArk || arkFrameReady, arkCaptureIssue == nil {
+            setLive(true)
+            return
+        }
+        // The local service may be holding the Keychain lock. Leave the
+        // doctor snapshot to setLive's final check after connection.
+        if let problem = checkReadiness(for: .spoken, record: false) {
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            return
+        }
+        if status != .connected && status != .connecting { connect() }
+        guard status == .connected || status == .connecting, arkCaptureIssue == nil else { return }
+        let delay: TimeInterval = 8
+        liveStartDeadline = audioClock() + delay
+        let timeout = DispatchWorkItem { [weak self] in self?.expireLiveStart() }
+        liveStartTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: timeout)
+    }
+
+    private func expireLiveStart() {
+        guard awaitingLiveStart else { return }
+        cancelLiveStart()
+        showProblem(tr("等待连接或画面超时，请重新唤起。", "Connection or screen timed out. Invoke again."))
+    }
+
+    private func resumeLiveStart() {
+        guard let deadline = liveStartDeadline else { return }
+        guard audioClock() < deadline else { expireLiveStart(); return }
+        guard status == .connected, !usesArk || arkFrameReady else { return }
+        cancelLiveStart()
+        guard canInvokeLive, !needsTarget, arkCaptureIssue == nil,
+              consent.covers(recipients(includeLive: true)) else { return }
+        setLive(true)
+    }
+
     /// Live on: the mic streams continuously to the brain, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
+        cancelLiveStart()
         if on == live { return }
         if !on { wantsLive = false; endLive(notify: true); return }
         // Both streams and clips send audio off this Mac. Refuse before consent.
@@ -1716,10 +1951,15 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
+        if (usesDoubaoLive || automaticIslandVoice) && onboarded, let problem = checkReadiness(for: .spoken) {
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            return
+        }
         if usesArk && onboarded && !quietSessions && (status != .connected || !arkFrameReady) {
             if needsTarget { showSettings(.privacy) }
             else if status != .connecting && status != .connected { connect() }
             barDetail = "画面就绪后，请再次开启麦克风。"
+            showProblem(barDetail)
             return
         }
         if listening { stopListening() }
@@ -1749,6 +1989,7 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
+        cancelLiveStart()
         session?.stopSpeaking()  // the talk shortcut silences SeedDive at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -1778,12 +2019,27 @@ final class AppState: ObservableObject {
         }
     }
 
-    func stopListening() {
+    static var pointingExpired: String {
+        tr("共享画面已变，位置没有送出。请在同一画面重新指一次。", "The shared view changed. Point again within the same view.")
+    }
+
+    func discardListening() {
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
+        session?.discardAudio()
+    }
+
+    func stopListening(references: GuidePoints? = nil) {
+        guard listening, !live else { return }
+        mic.stop()
+        endAudioCapture()
+        listening = false
+        if session?.endAudio(references: references) == false {
+            showProblem(Self.pointingExpired)
+            return
+        }
         overlay.model.set(state: .thinking)
     }
 
@@ -1798,6 +2054,7 @@ final class AppState: ObservableObject {
     func showAnswer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
+        inputProblem = nil
         answer = t
         answerNote = nil
         answerIsProblem = false
@@ -1848,9 +2105,12 @@ final class AppState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    func copyAnswer() {
-        guard let answer else { return }
-        answerNote = AnswerActions.copy(answer, to: pasteboard) ? "Copied" : "Could not copy"
+    @discardableResult
+    func copyAnswer() -> Bool {
+        guard let answer else { return false }
+        let copied = AnswerActions.copy(answer, to: pasteboard)
+        answerNote = copied ? tr("已复制", "Copied") : tr("复制失败", "Could not copy")
+        return copied
     }
 
     /// Type the answer into the focused field of the app the user was in.
@@ -1905,7 +2165,21 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
-        TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        let key = TaskBook.run(session: brainSession, task: t.task_id)
+        let wasCurrent = current?.run == key
+        if t.state == "active" && !wasCurrent {
+            if turnProgress != .working { progress(.thinking) }
+        } else if t.state == "done" && wasCurrent {
+            progress(t.needs_input == true ? .question : .done)
+        } else if t.state == "stopped" && wasCurrent {
+            progress(.idle)
+        } else if t.state == "queued" && current == nil {
+            progress(.waiting)
+        }
+        var history = t
+        history.title = HistoryText.clean(t.title)
+        history.notes = t.notes?.map(HistoryText.clean)
+        TaskBook.update(history, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
@@ -1916,9 +2190,15 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        if !out.ok {
+            progress(.failedStep)
+        } else if turnProgress == .working {
+            progress(current == nil ? .idle : .thinking)
+        }
+        var s = Step.executed(c, out)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
+        HistoryStore.shared.save(tasks, session: brainSession, coalesceClocks: true)
     }
 
     func clock(_ c: ClockReport) {
@@ -1930,34 +2210,6 @@ final class AppState: ObservableObject {
         tasks[i].steps[j].app = c.app
         tasks[i].steps[j].check = c.fb
         HistoryStore.shared.save(tasks, session: brainSession, coalesceClocks: true)
-    }
-}
-
-extension Step {
-    /// Plain words for a command line ("click 712 116" -> "Clicked").
-    static func words(for line: String) -> String {
-        guard let c = CommandParser.parse(line)?.command else { return line }
-        switch c {
-        case .type(let t): return "Typed \"\(t)\""
-        case .click: return "Clicked"
-        case .double: return "Double-clicked"
-        case .press(let k): return "Pressed \(k.joined(separator: "+"))"
-        case .scroll: return "Scrolled"
-        case .drag: return "Dragged"
-        case .move: return "Moved"
-        case .wait(let ms): return "Waited \(ms) ms"
-        case .say(let t): return "Said \"\(t)\""
-        case .done(let t): return t.isEmpty ? "Done" : t
-        case .inspect: return "Looked closer"
-        case .pressElement: return "Pressed"
-        case .typeElement(_, let t): return "Typed \"\(t)\""
-        case .focusElement: return "Focused"
-        case .open(let name): return "Opened \(name)"
-        case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
-        case .draw(let d): return DrawWords.done(d)
-        case .clearInk: return "Cleared the drawings"
-        default: return line
-        }
     }
 }
 
@@ -2012,8 +2264,19 @@ final class HistoryStore: Sendable {
     /// An old process cannot finish these records. Leave the end time unknown.
     func loadForLaunch() -> [TaskRecord] {
         var tasks = load()
-        for i in tasks.indices where tasks[i].state == "active" || tasks[i].state == "queued" {
-            tasks[i].state = "interrupted"
+        for i in tasks.indices {
+            if tasks[i].state == "active" || tasks[i].state == "queued" { tasks[i].state = "interrupted" }
+            tasks[i].title = HistoryText.clean(tasks[i].title)
+            tasks[i].notes = tasks[i].notes.map(HistoryText.clean)
+            // Old steps duplicated typed values in both line and display text.
+            // Leave their clocks and status intact when the history is saved again.
+            for j in tasks[i].steps.indices {
+                let action = HistoryAction(line: tasks[i].steps[j].line)
+                if action == .type {
+                    tasks[i].steps[j].line = action.rawValue
+                    tasks[i].steps[j].text = action.title
+                }
+            }
         }
         return tasks
     }

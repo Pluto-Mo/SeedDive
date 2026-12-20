@@ -9,19 +9,19 @@
 | 区域与源码 | 基线位置数 | 本版处理 | 验证重点 |
 |---|---:|---|---|
 | [设置](../../app/Sources/FreefallApp/SettingsView.swift) | 502 | 侧栏、分区表单、当前服务信息。隐私和语音独立成页。 | 七页明暗预览、窗口尺寸 |
-| [菜单栏指令面板](../../app/Sources/FreefallApp/PopoverView.swift) | 439 | 先显示范围、输入、模式和停止，再列状态、回复与记录。 | 60 步长任务、短屏滚动 |
-| [首次设置](../../app/Sources/FreefallApp/OnboardingView.swift) | 431 | 左右分栏，步骤、标题和下一步固定，长内容滚动。 | 重启恢复、必经步骤、读屏 |
+| [Agent Island](../../app/Sources/FreefallApp/AgentIsland.swift) | 439 | 同一入口承接唤起、倾听、执行、确认和停止。 | 短屏、键盘与语音审批 |
+| [首次设置](../../app/Sources/FreefallApp/OnboardingView.swift) | 431 | 分两步配置模型与密钥、权限与共享范围。 | 重启恢复、必经步骤、读屏 |
 | [Python 服务和命令行](../../src/freefall/cli.py) | 369 | 更新命令名、帮助、提示、应用检测和语音唤名，保留模块导入。 | 版本一致性、停止词及反例 |
 | [账号和模型](../../app/Sources/FreefallApp/OnboardingAgentStep.swift) | 304 | 突出豆包和方舟；其他模型、订阅账号、离线体验共用选择流程。 | 保存密钥、替换、拒绝、失联 |
 | [标注和答案卡](../../app/Sources/FreefallClient/UI/DrawLayer.swift) | 297 | 双描边、双弧小标、数字标注、可滚动回答和复制。 | 命中区域、长文、链接不可点击 |
 | [引导组件](../../app/Sources/FreefallApp/OnboardingStyle.swift) | 291 | 分段选择、按键、下载进度及状态标识。 | 文字对比、焦点、VoiceOver 提示 |
 | [语音设置](../../app/Sources/FreefallApp/SettingsVoice.swift) | 261 | 麦克风、语言、本机模型、连续语音与本机朗读。 | 下载取消、断线恢复、无音频 |
 | [引导插图](../../app/Sources/FreefallApp/OnboardingArt.swift) | 250 | 双弧模型、共享范围、授权进度及模拟通讯录。 | 静态图与本机预演 |
-| [指针与确认](../../app/Sources/FreefallClient/UI/BuddyViews.swift) | 238 | 指针、收音、状态、字幕、独立确认与拒绝。 | 超时、悬停、注入阻断、首击保护 |
+| [指针与确认](../../app/Sources/FreefallClient/UI/BuddyViews.swift) | 238 | 岛内显示确认，桌面指针仅标出操作和指认落点。 | 超时、命中、注入阻断、首击保护 |
 | [预览与演示](../../app/Sources/FreefallApp/CatalogRender.swift) | 231 | 离屏渲染与独立模拟数据。 | 深浅色、中英文、空状态与错误 |
 | [通用控件](../../app/Sources/FreefallApp/Components.swift) | 169 | 按钮、图标键、开关、输入、模式选择和状态。 | 锁定前台模式、按下与禁用 |
-| [历史与时间线](../../app/Sources/FreefallApp/HistoryView.swift) | 166 | 分组搜索、六阶段耗时、确认斜纹、日志与预演回放。 | 缺失时长、排队和搜索选择 |
-| [豆包浮窗](../../app/Sources/FreefallApp/ArkBar.swift) | 165 | 独立浮窗、收音波形、输入框、停止和目标选择。 | 连接、关麦、重试、长应用名 |
+| [任务记录](../../app/Sources/FreefallApp/HistoryView.swift) | 166 | 回顾交办事项、结果、涉及的应用与审批。 | 旧记录缺失字段、搜索与复制 |
+| [连续语音](../../app/Sources/FreefallApp/IslandSession.swift) | 165 | 随岛唤起，保留文字和单句提问入口。 | 连接、关麦、重试、审批超时 |
 | [颜色字体与动效](../../app/Sources/FreefallClient/UI/Theme.swift) | 164 | 共用色板、字体、圆角及减少动态效果。 | 明暗配对和文字对比 |
 | [系统回执与诊断](../../app/Sources/FreefallCore/InputReadiness.swift) | 160 | 区分应用和终端授权，保留外部错误原文。 | 权限就绪、诊断脱敏 |
 | [应用窗口与菜单](../../app/Sources/FreefallApp/main.swift) | 98 | 单色菜单栏标志、带图标的菜单和沉浸式标题栏。 | 原生窗口、快捷键和备用面板 |
@@ -69,7 +69,7 @@
 | `SpeechBubble` | [VoiceCaption](../../app/Sources/FreefallClient/UI/BuddyViews.swift#L222) | 2 |
 | `FloatingSurface` | [LayeredPanel](../../app/Sources/FreefallClient/UI/Theme.swift#L198) | 2 |
 | `ArkModes` | [ModeRail](../../app/Sources/FreefallApp/Components.swift#L54) | 2 |
-| `ArkMicLevel` | [MicWave](../../app/Sources/FreefallApp/ArkBar.swift#L67) | 2 |
+| `ArkMicLevel` | [IslandMark](../../app/Sources/FreefallApp/IslandMark.swift) | 2 |
 | `OB` | [SetupTheme](../../app/Sources/FreefallApp/OnboardingStyle.swift#L9) | 141 |
 | `OBProgressBar` | [SetupProgressBar](../../app/Sources/FreefallApp/OnboardingVoiceStep.swift#L183) | 2 |
 | `SkyChip` | [ScopeChip](../../app/Sources/FreefallApp/OnboardingArt.swift#L45) | 3 |

@@ -86,7 +86,7 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
-        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -122,7 +122,7 @@
       "required": ["type", "id", "session", "ts", "data"]
     },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["live.stop"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },
@@ -168,15 +168,40 @@
       },
       "examples": [{"id": 1, "width_pt": 1920, "height_pt": 1080, "scale": 1.25, "origin": [-1920, 0]}]
     },
+    "GuidePoints": {
+      "description": "Guide only. Locations for this question, in pixels of the already shared JPEG seq at release, from top left. No object identity or action consent. Ignore the whole selection if stale, unavailable, out of bounds or on a different display.",
+      "type": "object", "required": ["seq", "points"], "additionalProperties": false,
+      "properties": {
+        "seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "points": {"type": "array", "minItems": 1, "maxItems": 2, "items": {
+          "type": "object", "required": ["x", "y"], "additionalProperties": false,
+          "properties": {"x": {"type": "integer", "minimum": 0}, "y": {"type": "integer", "minimum": 0}}
+        }}
+      }
+    },
+    "InputAudioEnd": {
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "pointer": {"$ref": "#/$defs/ClientState/properties/pointer"},
+        "guide_points": {"$ref": "#/$defs/GuidePoints"},
+        "discard": {"const": true, "description": "Drop only the current recording without transcription or a decision."}
+      },
+      "examples": [{}, {"discard": true}, {"pointer": {"x": -10, "y": 32}, "guide_points": {"seq": 17, "points": [{"x": 8, "y": 3}, {"x": 64, "y": 12}]}}]
+    },
     "InputTextAppend": {
       "x-events": ["input.text.append"], "x-direction": "client-to-brain", "x-swift": "InputTextAppend",
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {
         "text": {"type": "string"},
+        "pointer": {"$ref": "#/$defs/ClientState/properties/pointer"},
+        "guide_points": {"$ref": "#/$defs/GuidePoints"},
         "routine_only": {"type": "boolean", "description": "Explicit Run button. Reject if the named routine is absent. Never treat the name as a new planner prompt."},
         "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."},
         "spoken": {"type": "boolean", "description": "true: the app transcribed a push to talk on device after the brain answered error speech_fallback. Handled like the brain's own transcript: noise tags dropped, a stop word stops, the pointer from input.audio.end is kept. Never with replay or routine_only."}
       },
+      "if": {"required": ["guide_points"]},
+      "then": {"properties": {"replay": {"const": false}, "spoken": {"const": false}, "routine_only": {"const": false}}},
       "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "open safari", "spoken": true}]
     },
     "RoutineStep": {
@@ -383,6 +408,8 @@
         "decider": {"type": ["string", "null"]},
         "stt": {"type": ["string", "null"], "description": "speech-to-text spec; the app names its company in the disclosure unless voice_local"},
         "routines": {"type": "boolean", "description": "The brain accepts routines.set from this client."},
+        "discard_audio": {"type": "boolean", "description": "Supports discard on input.audio.end."},
+        "guide_points": {"type": "boolean", "description": "Accepts guide_points on Guide audio end and ordinary typed questions."},
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"freefall owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
@@ -455,6 +482,7 @@
         "confirm_id": {"type": "string"},
         "cmd_id": {"type": ["string", "null"]},
         "summary": {"type": "string"},
+        "voice": {"type": "boolean", "description": "This request belongs to the current Doubao Live utterance. Only the client can answer it."},
         "countdown_s": {"type": "number"}
       },
       "examples": [{"confirm_id": "0004", "cmd_id": "0004", "summary": "press return (send)", "countdown_s": 60}]
@@ -484,10 +512,12 @@
         "state": {"enum": ["active", "queued", "done", "stopped"]},
         "title": {"type": "string"},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
+        "needs_input": {"type": "boolean", "description": "Sent only as true when a done run ended with a question for the user."},
         "routine": {"$ref": "#/$defs/RoutinePlan", "description": "A candidate for the user to review and explicitly save, only on successful user tasks."},
         "origin": {"enum": ["user", "model"], "description": "user: typed, spoken or re-activated in the app; model: added by the model, delegated by the Live model or started by an MCP client; re-activation keeps the origin. Memory keeps only user tasks."}
       },
-      "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": [], "origin": "user"}]
+      "examples": [{"task_id": 1, "state": "active", "title": "show me a dry run", "notes": [], "origin": "user"},
+                   {"task_id": 2, "state": "done", "title": "Prepare a draft", "needs_input": true}]
     },
     "ClockReport": {
       "x-events": ["clock.report"], "x-direction": "brain-to-client", "x-swift": "ClockReport",
@@ -522,8 +552,18 @@
     "LiveTranscript": {
       "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
-      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
-      "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
+      "properties": {
+        "role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"},
+        "confirm_id": {"type": "string", "minLength": 1},
+        "audio_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295}
+      },
+      "if": {"anyOf": [{"required": ["confirm_id"]}, {"required": ["audio_seq"]}]},
+      "then": {
+        "required": ["confirm_id", "audio_seq", "final"],
+        "properties": {"role": {"const": "user"}, "final": {"const": true}, "text": {"enum": ["允许本次", "allow once"]}}
+      },
+      "examples": [{"role": "agent", "text": "Opening the search field", "final": false},
+                   {"role": "user", "text": "允许本次", "final": true, "confirm_id": "0004", "audio_seq": 73}]
     },
     "LiveActivity": {
       "x-events": ["live.activity"], "x-direction": "brain-to-client", "x-swift": "LiveActivity",

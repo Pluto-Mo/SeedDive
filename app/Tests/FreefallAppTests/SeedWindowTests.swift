@@ -20,7 +20,7 @@ import Testing
     #expect(settings.frame.size == CGSize(width: 862, height: 622))
     #expect(settings.contentView?.bounds.size == settings.frame.size)
     let history = AppWindows.window(HistoryView(state: state).environment(\.onboardingStatic, true))
-    #expect(history.frame.size == CGSize(width: 910, height: 628))
+    #expect(history.frame.size == CGSize(width: 976, height: 640))
     #expect(history.contentView?.bounds.size == history.frame.size)
     for window in [setup, settings, history] {
         #expect(!window.isVisible)

@@ -177,8 +177,7 @@ struct SettingsView: View {
                               "Applies at next launch. Your spoken language and model settings stay as they are."))
         }
         PreferenceGroup(tr("桌面指示器", "Desktop pointer"), icon: "scope") {
-            Toggle(tr("显示 SeedDive 指针", "Show the SeedDive pointer"), isOn: $state.showBuddy)
-            Toggle(tr("空闲时跟随鼠标", "Follow the cursor when idle"), isOn: $state.followCursor)
+            Toggle(tr("操作时显示落点光标", "Show target pointer while acting"), isOn: $state.showBuddy)
             PreferenceRow(tr("移动速度", "Pointer speed")) {
                 SetupSegments(label: tr("移动速度", "Pointer speed"),
                               options: [(Theme.Buddy.Speed.slow, tr("慢", "Slow")), (.normal, tr("标准", "Normal")), (.fast, tr("快", "Fast"))],
@@ -216,7 +215,7 @@ struct SettingsView: View {
                         .padding(.horizontal, 11).frame(height: 28).background(P.quiet, in: RoundedRectangle(cornerRadius: 8))
                     SeedCounter(label: tr("等待确认的秒数", "Seconds before declining"), value: $state.countdown, range: 1...10)
                 }
-                PreferenceHint(tr("时间到后自动拒绝。鼠标悬停在确认条上时暂停倒计时。", "Time out to decline. Hover over the confirmation to pause its timer."))
+                PreferenceHint(tr("连续语音单独等待 \(AppState.liveConfirmationSeconds) 秒。超时自动拒绝，悬停可暂停本地倒计时。", "Live voice waits \(AppState.liveConfirmationSeconds) seconds. Timeout declines. Hover pauses the local timer."))
             }
             PreferenceGroup(tr("接管与停止", "Take over and stop"), icon: "hand.raised") {
                 PreferenceSwitch(tr("允许前台控制", "Allow Drive mode"),
@@ -272,6 +271,10 @@ struct SettingsView: View {
         state.brainSettingsChanged()
     }
 
+    var savedKeyStatus: Bool? {
+        state.startingLocalService ? nil : state.keyIsSaved(keyAccount)
+    }
+
     @ViewBuilder var models: some View {
         PreferenceGroup(tr("当前模型", "Current model"), icon: "square.stack.3d.up") {
             HStack(spacing: 13) {
@@ -318,9 +321,12 @@ struct SettingsView: View {
                 .seedPicker(tr("密钥", "Key"), value: keyAccount, monospaced: true).frame(width: 242)
                 .onChange(of: keyAccount) { _, _ in keyDraft = KeychainDraft() }
             }
-            if state.keyIsSaved(keyAccount) && !keyDraft.replacing {
+            let saved = savedKeyStatus
+            if saved == nil {
+                PreferenceHint(tr("连接中，密钥待检查", "Connecting, key check pending"))
+            } else if saved == true && !keyDraft.replacing {
                 HStack {
-                    StatusTag(text: tr("已存入本机钥匙串","Saved in Keychain"),color: P.success,symbol: "checkmark")
+                    StatusTag(text: tr("已存密钥，未验证", "Key saved, unverified"),color: P.success,symbol: "checkmark")
                     Spacer()
                     Button(tr("更换密钥", "Replace")) { keyDraft.beginReplacement() }
                 }

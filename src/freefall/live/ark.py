@@ -24,6 +24,9 @@ PROMPT = (
 )
 
 
+_ALLOW_ONCE = re.compile(r"(允许本次|allow once)[。.!！]?")
+
+
 def _unique_fields(pairs):
     if len(dict(pairs)) != len(pairs):
         raise ValueError("Duplicate field")
@@ -47,7 +50,7 @@ async def recognize(provider: ArkProvider, pcm: bytes, rate: int) -> str:
         or not isinstance(data["transcript"], str)
     ):
         raise ProviderError("Invalid Ark speech response")
-    return clean_transcript(data["transcript"]) if data["addressed"] else ""
+    return data["transcript"] if data["addressed"] else ""
 
 
 class ArkConversation:
@@ -87,6 +90,11 @@ class ArkConversation:
         self.turn: asyncio.Task | None = None
         self.job: asyncio.Task | None = None
         self.task_id = None
+        self.confirmation = None
+        self._onset_seq: int | None = None
+        self._partial_seq: int | None = None
+        self._decision = None
+        self._answers: set[asyncio.Task] = set()
         self.pending: set[asyncio.Task] = set()
         self.last_spoken = ""
         self.last_spoken_at = -100.0
@@ -114,7 +122,7 @@ class ArkConversation:
             and not s.turn_busy()
         )
 
-    def feed_audio(self, pcm: bytes) -> None:
+    def feed_audio(self, pcm: bytes, seq: int | None = None) -> None:
         if self.closed:
             return
         if len(pcm) % 2 or len(pcm) > 2 * self.rate * 2:
@@ -122,16 +130,25 @@ class ArkConversation:
             self._discard_audio(gap=True)
             raise ValueError("Expected at most two seconds of PCM16")
         block_samples = self.rate // 25  # 40 ms, independent of packet boundaries
+        buffered = len(self.partial)
         self.partial.extend(pcm)
         while self.partial:
             # A 700 ms pause ends in the middle of a 40 ms block. Finish
             # it before the next word can be merged into this phrase.
             count = min(block_samples, self._pause_left or block_samples)
             size = 2 * count
+            was_quiet = not self._pause_left
             if len(self.partial) < size or not self._track_pause(count, wait=True):
                 break
             block = bytes(self.partial[:size])
             del self.partial[:size]
+            if self.confirmation is not None and was_quiet and self._pause_left:
+                # The first voiced packet can precede VAD start by several frames.
+                self._onset_seq = self._partial_seq if buffered and self._partial_seq is not None else seq
+                self._decision = None
+            buffered = max(0, buffered - size)
+            if not buffered:
+                self._partial_seq = None
             if self.discard:
                 self.discard = self._pause_left > 0
                 continue
@@ -140,9 +157,28 @@ class ArkConversation:
                     self._begin()
                 elif event.kind == "end":
                     too_long = len(event.pcm) >= self.rate * 2 * self.max_seconds
+                    if self.confirmation is not None:
+                        if not too_long and self._waiting(self.confirmation):
+                            decision = self._decision if not self._pause_left else None
+                            task = self._spawn(self._listen_for_decision(self.confirmation, event.pcm, decision))
+                            self._answers.add(task)
+                            task.add_done_callback(self._answers.discard)
+                        self.discard = self._pause_left > 0
+                        continue
                     self.turn = self._spawn(self._finish(self.generation, self.ready, None if too_long else event.pcm))
                     # A forced cutoff is not a sentence boundary. Never run the tail alone.
                     self.discard = too_long and self._pause_left > 0
+
+        if self.confirmation is not None and not self._pause_left and self.partial:
+            # A correction can start inside an unfinished VAD block. Use the
+            # same 1 ms energy window as _track_pause, not single noise peaks.
+            width = self.rate // 1000
+            floor = width * (32768 * 10 ** (self.vad.threshold_db / 20)) ** 2
+            tail = memoryview(self.partial).cast("h")
+            if any(sum(x * x for x in tail[i : i + width]) > floor for i in range(0, len(tail), width)):
+                self._decision = None
+                if self._partial_seq is None:
+                    self._partial_seq = seq
 
     def _track_pause(self, count: int, *, wait: bool) -> bool:
         """Count silence since the last voiced sample, independently of packet alignment.
@@ -186,7 +222,79 @@ class ArkConversation:
             self._pause_left = self._pause_samples
         return True
 
+    def begin_confirmation(self, key):
+        if self.job is not None and self.s.job is self.job and self.s.current == self.task_id:
+            self._discard_audio()
+            self._answers = set()
+            self.confirmation = key
+            return self._waiting(key)
+        return False
+
+    def end_confirmation(self, key):
+        if self.confirmation == key:
+            self.confirmation = None
+            # Even an onset shorter than one VAD block belongs to the old request.
+            self._discard_audio()
+
+    def _waiting(self, key):
+        s = self.s
+        future = s.pending.get(key)
+        return (
+            self.confirmation == key
+            and future is not None
+            and not future.done()
+            and s.live is self
+            and not self.closed
+            and not s.stopping
+            and not s.guard_tripped()
+            and s.job is self.job
+            and not self.job.done()
+            and not self.job.cancelling()
+            and s.current == self.task_id
+            and self.scope == self._scope()
+        )
+
+    async def _listen_for_decision(self, key, pcm, decision):
+        # Independent of the planner turn: another phrase must not cancel a pending stop.
+        if not self._waiting(key):
+            return
+        try:
+            async with asyncio.timeout(self.timeout) as deadline:
+                text = await recognize(self.backend, pcm, self.rate)
+        except Exception:
+            return  # Keep waiting for the explicit client decision.
+        if deadline.expired() or not self._waiting(key):
+            return
+        cleaned = clean_transcript(text)
+        if is_stop(cleaned) or re.sub(r"[\W_]+", "", cleaned.casefold()) in {
+            "拒绝",
+            "不允许",
+            "不同意",
+            "不要",
+            "不行",
+            "no",
+            "deny",
+            "reject",
+        }:
+            self.s.resolve(key, False)
+            return
+        # Match before cleaning: dropping e.g. "(maybe)" would invent assent.
+        match = _ALLOW_ONCE.fullmatch(text.strip().lower())
+        if not match or decision is None or decision is not self._decision:
+            return
+        seq, playback = decision
+        if seq is None or self._echo(text) or match[1].replace(" ", "") in playback:
+            return
+        # A slower refusal on this card must get the last word.
+        if any(t is not asyncio.current_task() and not t.done() for t in self._answers):
+            return
+        await self.s.emit("live.transcript", role="user", final=True, text=match[1], confirm_id=key, audio_seq=seq)
+
     def _begin(self):
+        if self.confirmation is not None:
+            playback = self.last_spoken if self.s.clock.now() - self.last_spoken_at < 15 else ""
+            self._decision = (self._onset_seq, playback)
+            return
         s = self.s
         own_job = bool(self.job and s.job is self.job and not self.job.done())
         other_job = bool(s.job and not s.job.done() and s.job is not self.job)
@@ -260,13 +368,13 @@ class ArkConversation:
             if not self._current(generation):
                 return
             async with asyncio.timeout(self.timeout) as deadline:
-                text = await recognize(self.backend, pcm, self.rate)
+                text = clean_transcript(await recognize(self.backend, pcm, self.rate))
             if deadline.expired():
                 raise TimeoutError
             if not text or not self._current(generation) or self._echo(text):
                 return
             await s.emit("live.transcript", role="user", text=text[:400], final=True)
-            if is_stop(text) or not self._current(generation):
+            if is_stop(text) or _ALLOW_ONCE.fullmatch(text.lower()) or not self._current(generation):
                 return
             # A remote classification can be slow. Plan on a fresh image only
             # after recognizing the request, never on one saved at speech onset.
@@ -294,10 +402,14 @@ class ArkConversation:
             self._pause_left = self._pause_samples
         else:
             self._track_pause(len(self.partial) // 2, wait=False)
+            if self._partial_seq is not None and self.partial:
+                self._pause_left = self._pause_samples
         self._power = deque([0] * len(self._power))
         self._total_power = self._near_power = 0
         self.vad.clear_utterance()
         self.partial.clear()
+        self._onset_seq = self._partial_seq = None
+        self._decision = None
         self.discard = self._pause_left > 0
 
     def cancel_tools(self) -> list[asyncio.Task]:

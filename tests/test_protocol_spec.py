@@ -295,6 +295,7 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
         return ws.text
 
     frames = asyncio.run(run())
+    assert next(f["data"] for f in frames if f["type"] == "session.created")["guide_points"] is True
     kinds = {f["type"] for f in frames}
     assert {
         "session.created",

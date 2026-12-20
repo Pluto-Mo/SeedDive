@@ -1,69 +1,104 @@
 import AppKit
 import SwiftUI
 import Testing
+import FreefallClient
+import FreefallCore
 @testable import FreefallApp
 
-/// Public #854, #1007: the real SwiftUI command box, laid out off screen with
-/// the height limit of a 1920x1080 display (CommandBox.maxHeight). It has its
-/// width before AppKit places it, grows to fit, then scrolls a long task inside
-/// the limit with the footer still in place, and shrinks back when it ends.
-/// After the test in public PR #854.
+/// Resize the same NSHostingView across each presentation. The island itself
+/// stays small even with many steps, an unbroken reply or a long approval.
 @MainActor
-@Test func commandBoxGrowsToFitThenScrollsWithinTheScreenAndShrinks() async throws {
+@Test func islandFitsTheDesktopAndScrollsLongContentInsideIt() async throws {
     _ = NSApplication.shared
-    let suite = "com.starixs.SeedDive.popover-layout-tests"
-    let store = try #require(UserDefaults(suiteName: suite))
-    store.removePersistentDomain(forName: suite)
-    defer { store.removePersistentDomain(forName: suite) }
-    let state = AppState(store: store)
-    state.keyIsSaved = { _ in true }
-    state.chatgptSignIn = .missing
+    let state = onboardingState()
+    state.onboarded = true
     state.status = .connected
     state.tasks = []
-    let limit: CGFloat = 937  // CommandBox.maxHeight on a 1920x1080 display with the Dock
-    let host = PopoverView(state: state, maximumHeight: limit).makeController()
-    // AppKit places the popover from this size, before the first window layout.
-    #expect(host.preferredContentSize.width == 360)
-    #expect(host.view.frame.width == 360)
-    let window = NSWindow(contentViewController: host)
-    defer { window.orderOut(nil) }
-
-    func scrollView(in view: NSView) -> NSScrollView? {
-        if let scroll = view as? NSScrollView { return scroll }
-        for child in view.subviews {
-            if let scroll = scrollView(in: child) { return scroll }
-        }
-        return nil
+    let session = IslandSession(state: state)
+    let view = NSHostingView(rootView: AgentIsland(session: session))
+    let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 486, height: 210),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    defer { window.contentView = nil; window.close() }
+    func scroller(_ node: NSView) -> NSScrollView? {
+        if let scroll = node as? NSScrollView { return scroll }
+        return node.subviews.compactMap(scroller).first
     }
-
-    // SwiftUI reports the measured activity height on a later layout pass.
-    func settle(overflow: Bool) async throws -> CGSize {
-        for _ in 0..<200 {
-            host.view.layoutSubtreeIfNeeded()
-            let size = host.sizeThatFits(in: CGSize(width: 360, height: limit))
-            if let scroll = scrollView(in: host.view), let doc = scroll.documentView,
-               scroll.contentSize.height > 0, doc.frame.height >= scroll.contentSize.height,
-               (doc.frame.height > scroll.contentSize.height) == overflow,
-               (size.height == limit) == overflow {
-                return size
-            }
-            try await Task.sleep(for: .milliseconds(10))
+    func check(_ expected: IslandPhase, scroll: Bool = false) async throws {
+        session.refresh()
+        #expect(session.phase == expected)
+        let size = session.size
+        let visible = CGRect(x: -720, y: 22, width: 720, height: 455)
+        let frame = IslandPanel.position(size: size, visible: visible)
+        #expect(visible.contains(frame) && frame.midX == visible.midX)
+        window.setContentSize(size)
+        try await Task.sleep(for: .milliseconds(35))
+        view.layoutSubtreeIfNeeded()
+        #expect(view.fittingSize == size)
+        if scroll {
+            let inside = try #require(scroller(view))
+            let doc = try #require(inside.documentView)
+            #expect(doc.frame.height > inside.contentSize.height)
+            doc.scrollToVisible(CGRect(x: 0, y: doc.frame.maxY - 1, width: 1, height: 1))
+            #expect(inside.documentVisibleRect.maxY >= doc.frame.maxY - 1)
         }
-        Issue.record("the command box did not settle with overflow = \(overflow)")
-        return host.sizeThatFits(in: CGSize(width: 360, height: limit))
     }
-
-    let idle = try await settle(overflow: false)
-    #expect(idle.width == 360 && idle.height < limit)
-    var task = TaskRecord(id: "1", title: "Test", state: "active", started: Date(), mode: "background")
-    task.steps = (1...60).map { Step(id: String($0), line: "test", text: "Step \($0)", status: .done) }
+    session.invite()
+    try await check(.invitation)
+    session.send(.invoke)
+    try await check(.ready)
+    state.live = true
+    state.liveReady = true
+    try await check(.listening)
+    state.live = false
+    state.label = .thinking
+    try await check(.processing)
+    var task = TaskRecord(id: "1", title: "Long test", state: "active", started: Date(), mode: "background")
+    task.steps = (0..<60).map { Step(id: String($0), line: "test", text: "Step \($0)", status: .done) }
     state.tasks = [task]
-    let tall = try await settle(overflow: true)
-    #expect(tall.height == limit, "never taller than the screen allows")
-    let scroll = try #require(scrollView(in: host.view))
-    let document = try #require(scroll.documentView)
-    document.scrollToVisible(CGRect(x: 0, y: document.frame.maxY - 1, width: 1, height: 1))
-    #expect(scroll.documentVisibleRect.maxY >= document.frame.maxY - 1, "the last step is reachable")
+    try await check(.working)
+    let long = String(repeating: "Review this long sentence before deciding. ", count: 90)
+    state.overlay.model.requestConfirm(id: "1", summary: long, countdown: 10)
+    try await check(.approval, scroll: true)
+    state.overlay.model.answerConfirm(false)
+    state.label = .idle
+    state.tasks[0].state = "done"
+    try await check(.finished)
+    state.showAnswer(long)
+    try await check(.reply, scroll: true)
+    session.send(.dismiss)
+    try await check(.hidden)
+}
+
+@MainActor
+@Test func typingAndReviewingSettingsMustNotWaitOnAKeychainPrompt() {
+    _ = NSApplication.shared
+    let state = onboardingState()
+    state.onboarded = true
+    state.autoStartBrain = true
     state.tasks = []
-    #expect(try await settle(overflow: false) == idle)
+    state.quietSessions = false
+    state.status = .connecting
+    var checks = 0
+    state.keyIsSaved = { _ in checks += 1; return true }
+    state.recordReadiness = { _ in }
+    let session = IslandSession(state: state)
+    let view = NSHostingView(rootView: AgentIsland(session: session))
+    session.send(.invoke)
+    #expect(view.fittingSize == session.size)
+    session.send(.edit)
+    #expect(session.phase == .typing)
+    // Each host lays out synchronously without a visible key window.
+    let editor = NSHostingView(rootView: AgentIsland(session: session))
+    #expect(editor.fittingSize == IslandPhase.typing.size)
+    session.send(.dismiss)
+    #expect(session.phase == .hidden)
+    state.recordStatus(.init(screenRecording: false, accessibility: false, microphone: .notAsked))
+    let settings = SettingsView(state: state)
+    #expect(settings.savedKeyStatus == nil)
+    #expect(checks == 0)
+    state.status = .connected
+    #expect(settings.savedKeyStatus == true)
+    #expect(checks == 1)
 }

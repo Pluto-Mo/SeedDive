@@ -8,13 +8,11 @@ enum KeyCheckPhase: Equatable {
     case done(KeyCheck.Verdict)
 }
 
-/// Step 1, Agent: accounts already signed in on this Mac first ("Use
-/// ChatGPT"), then Configure manually (a key into the login Keychain,
-/// checked before it is saved, or Ollama on this Mac), then the Demo model.
+/// Step 1 keeps the selected model and its credentials together.
 extension OnboardingView {
     static let manualProviders: [(value: String, title: String)] = [
         ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
-        ("OpenRouter", "OpenRouter"), ("Doubao", "Doubao"), (Bailian.name, tr("千问","Qianwen")), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
+        ("OpenRouter", "OpenRouter"), ("Doubao", "Doubao"), (Bailian.name, tr("千问","Qianwen")), ("DeepSeek", "DeepSeek"), ("Local", tr("本地模型 (Ollama)", "Local (Ollama)")),
     ]
 
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
@@ -23,12 +21,10 @@ extension OnboardingView {
     var checkingAccounts: Bool { state.agentAccounts.isEmpty || state.agentAccounts.values.contains(.checking) }
     var signedInCLIs: [AgentCLI] { AgentAccounts.signedIn(state.agentAccounts) }
 
-    /// Open when nothing is signed in, or when a manual provider is already
-    /// set up (its key saved, or Ollama). A first run on the default provider
-    /// with no key and a signed-in account keeps it folded: the account comes first.
+    /// A selected provider must always expose its missing credential.
     var showManual: Bool {
         let manual = Self.manualProviders.contains { $0.value == state.provider }
-        return manualOpen ?? (!state.usesArk && (signedInCLIs.isEmpty && !checkingAccounts || manual && hasKey))
+        return manualOpen ?? (manual && !state.usesArk)
     }
 
     /// Who receives data with this provider, from the same rule as the
@@ -45,7 +41,7 @@ extension OnboardingView {
         let before = state.provider
         state.chooseModel(name)  // restarts a running brain (Run onboarding again)
         if state.provider != before {
-            if name == Doubao.name { manualOpen = false }
+            manualOpen = Self.manualProviders.contains { $0.value == name } && name != Doubao.name
             keyDraft = KeychainDraft()
             keyCheck = .idle
         }
@@ -55,71 +51,53 @@ extension OnboardingView {
     /// speech to text and the safety check still go to that company.
     static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
 
-    static let firstLookHint = "A dry run with no model, no key and no permission: SeedDive turns the words into a "
-        + "scroll and shows it. Nothing moves, nothing is captured and nothing leaves this Mac."
-
-    var firstLookLine: String? {
-        switch state.firstLookState {
-        case .idle: return nil
-        case .running: return tr("本机服务启动中…", "Starting the local service…")
-        case .done:
-            let time = state.firstLookMS.map { " \($0) ms" } ?? ""
-            return tr("预演完成\(time)，未移动屏幕。", "Preview finished\(time). Nothing moved.")
-        case .failed(let why): return why
-        }
-    }
-
-    @ViewBuilder var firstLookSection: some View {
-        if state.firstLookAvailable || state.firstLookState != .idle {
-            Button { state.runFirstLook() } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.circle").font(.system(size: 19)).foregroundStyle(P.accent)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(state.firstLookState == .idle ? tr("先试一次「向下滚动」", "Preview “scroll down”")
-                             : tr("再试一次", "Try again")).font(T.headline)
-                        Text(firstLookLine ?? tr("无需密钥或权限，不采集屏幕。", "No key, permission or screen capture."))
-                            .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Image(systemName: "arrow.right").font(T.callout).foregroundStyle(P.accent)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 11).seedSurface()
-            }.buttonStyle(.plain).disabled(state.firstLook || !state.firstLookAvailable)
-                .obControl(tr("先试一次向下滚动", "See it work first: try \(AppState.instantDemoText)"),
-                           hint: tr("使用本机模拟画面，无需模型、密钥或权限，数据不离开本机。", Self.firstLookHint))
-        }
-    }
-
     @ViewBuilder var agentStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 11) {
-                SetupChoice(icon: "waveform", title: tr("豆包 Seed 2.2 Turbo", "Doubao Seed 2.2 Turbo"),
-                            line: tr("火山方舟北京地域，支持看屏、中文语音和操作。", "Screen understanding and voice through Volcengine Ark, Beijing."),
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
+                SetupChoice(title: tr("豆包 Seed 2.2 Turbo", "Doubao Seed 2.2 Turbo"),
+                            line: tr("火山方舟北京地域，支持看屏与语音", "Volcengine Ark (Beijing), screen & voice"),
                             selected: state.usesArk) { pick(Doubao.name) }
                     .obControl(tr("模型服务商，豆包", "Provider: Doubao"),
                                hint: tr("选择火山方舟的豆包 Seed", "Use Doubao Seed through Volcengine Ark"))
                 if state.usesArk {
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 8) {
                         keyRow
-                        modelRow
-                    }.padding(.horizontal, 3)
+                        Button {
+                            showArkModel.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: showArkModel ? "chevron.down" : "chevron.right")
+                                Text(tr("模型选项", "Model options"))
+                                if state.model != Doubao.model {
+                                    Text(state.model).lineLimit(1).truncationMode(.middle)
+                                }
+                            }.font(T.callout)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(P.ink2)
+                        .obControl(tr("模型选项", "Model options"),
+                                   hint: tr("查看或更改模型 ID", "Show or change the model ID"))
+                        if showArkModel { modelRow }
+                    }
                 }
             }
-            if !state.usesArk { firstLookSection }
-            signedInSection
-            manualSection
-            if state.usesArk { firstLookSection }
-            if state.provider == "Demo" {
-                HStack(spacing: 8) {
-                    SetupStatus(on: true, onText: tr("离线体验", "Demo model"))
-                    Text(tr("仅展示步骤，不会点击或输入。", "Preview only. No clicks or typing."))
-                        .font(T.callout).foregroundStyle(P.ink2)
+            Divider()
+            if !signedInCLIs.isEmpty || [.signedOut, .apiKeyOnly].contains(state.agentAccounts[.codex]) || state.chatgptSigningIn != .idle {
+                if state.usesArk && state.chatgptSigningIn == .idle {
+                    DisclosureGroup(tr("使用本机账号", "Use an account on this Mac"), isExpanded: $showAccounts) {
+                        signedInSection.padding(.top, 8)
+                    }.font(T.headline)
+                } else {
+                    signedInSection
                 }
+            }
+            manualSection
+            if state.provider == "Demo" {
+                SetupStatus(on: true, onText: tr("已选择离线演示模型", "Offline demo selected"))
             } else {
-                Button(tr("使用离线体验模型", "Use the Demo model")) { pick("Demo") }
+                Button(tr("使用离线演示模型", "Use offline demo model")) { pick("Demo") }
                     .buttonStyle(SetupTextButton(accent: true))
-                    .obControl(tr("使用离线体验模型", "Just looking? Use the Demo model"),
-                               hint: tr("使用固定示例演示操作，不需要密钥。", "Play a local example without an API key."))
+                    .obControl(tr("使用离线演示模型", "Use offline demo model"),
+                               hint: tr("使用本机示例，无需密钥。", Self.demoLine))
             }
         }
         .onAppear { if state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() } }
@@ -127,7 +105,7 @@ extension OnboardingView {
 
     @ViewBuilder var signedInSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(tr("本机账号", "Signed in on this Mac")).font(T.headline).foregroundStyle(P.ink)
                     .obLabel(tr("本机账号", "Signed in on this Mac")).accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -150,10 +128,10 @@ extension OnboardingView {
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(signedInCLIs.enumerated()), id: \.element) { i, cli in
-                        if i > 0 { Rectangle().fill(P.hairline).frame(height: 1).padding(.leading, 54) }
+                        if i > 0 { Rectangle().fill(P.hairline).frame(height: 1).padding(.leading, 32) }
                         accountRow(cli)
                     }
-                }.seedSurface()
+                }
             }
             if !checkingAccounts, [.signedOut, .apiKeyOnly].contains(state.agentAccounts[.codex]) || state.chatgptSigningIn != .idle {
                 VStack(alignment: .leading, spacing: 6) {
@@ -179,9 +157,9 @@ extension OnboardingView {
             return false
         }()
         let action = tr(cli == .codex ? "使用 ChatGPT" : cli == .claude ? "配置 Anthropic" : "配置 Gemini", cli.buttonTitle)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: accountIcon(cli)).font(.system(size: 14, weight: .medium)).foregroundStyle(P.accent)
-                .frame(width: 29, height: 29).background(P.tint, in: RoundedRectangle(cornerRadius: 9)).accessibilityHidden(true)
+                .frame(width: 24, height: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(cli.accountName).font(T.headline).foregroundStyle(P.ink)
                 if case .provider(let name) = cli.route {
@@ -199,7 +177,7 @@ extension OnboardingView {
                     .obControl(action, hint: tr("将此账号用于模型规划", cli.cardLine))
             }
         }
-        .padding(.horizontal, 13).padding(.vertical, 9)
+        .padding(.vertical, 8)
     }
 
     func use(_ cli: AgentCLI) {
@@ -212,48 +190,55 @@ extension OnboardingView {
     }
 
     @ViewBuilder var manualSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Button { withAnimation(pageAnimation) { manualOpen = !showManual } } label: {
-                HStack {
-                    Image(systemName: "square.stack.3d.up").foregroundStyle(P.ink2)
-                    Text(tr("其他模型", "Configure manually")).font(T.headline)
-                    if !state.usesArk, Self.manualProviders.contains(where: { $0.value == state.provider }) {
-                        Text(state.provider == "Local" ? tr("本地模型", "Ollama / Local") : state.provider).font(T.callout).foregroundStyle(P.accent)
+        VStack(alignment: .leading, spacing: 8) {
+            let providers = Self.manualProviders.filter { $0.value != Doubao.name }
+            let selected = providers.first { $0.value == state.provider }
+            let title = tr("其他模型", "Configure manually")
+            let value = selected?.title ?? tr("选择服务商", "Choose provider")
+            HStack {
+                Text(title).font(T.headline).foregroundStyle(P.ink)
+                Spacer()
+                Group {
+                    if isStatic {
+                        SetupField(text: value, menu: true)
+                    } else {
+                        Menu {
+                            ForEach(providers, id: \.value) { item in
+                                Button(item.title) {
+                                    pick(item.value)
+                                    manualOpen = true
+                                }
+                            }
+                        } label: {
+                            Text(value)
+                        }
                     }
-                    Spacer()
-                    Image(systemName: showManual ? "chevron.up" : "chevron.down").font(T.caption).foregroundStyle(P.ink2)
-                }.contentShape(Rectangle()).frame(minHeight: 26)
+                }
+                .frame(width: 210)
+                .obControl(title, hint: tr("使用 API 密钥或本地模型", "Use an API key or an on-device model."), value: value)
             }
-            .buttonStyle(.plain)
-            .obControl(tr("其他模型", "Configure manually"),
-                       hint: tr("使用 API 密钥或本地模型", "Use an API key or an on-device model."),
-                       value: showManual ? tr("已展开","Open") : tr("已收起","Closed"))
             if showManual {
-                VStack(alignment: .leading, spacing: 10) {
-                    SetupSegments(label: tr("服务商","Provider"), options: Self.manualProviders.filter { $0.value != Doubao.name },
-                                  selection: Binding(get: { state.provider }, set: { pick($0) }))
-                    if !state.usesArk, Self.manualProviders.contains(where: { $0.value == state.provider }) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if selected != nil {
                         if state.provider == "Local" {
                             Text(localSetupHint)
                                 .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                             localBaseURLRow
                         } else { keyRow }
                         modelRow
-                        ModelPicksNote(provider: state.provider, model: state.model)
-                        Text(dataLine(state.provider)).font(T.callout).foregroundStyle(P.ink2)
                     }
                     if !state.chatgptSignIn.usable, state.chatgptSignIn != .unchecked, state.chatgptSignIn != .missing {
-                        Label("ChatGPT · \(state.chatgptSignIn.displaySummary)", systemImage: "info.circle")
+                        Label(tr("ChatGPT：\(state.chatgptSignIn.displaySummary)", "ChatGPT: \(state.chatgptSignIn.displaySummary)"), systemImage: "info.circle")
                             .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                     }
-                }.padding(12).seedSurface(fill: P.surfaceSunken)
+                }
             }
         }
     }
 
     @ViewBuilder var keyRow: some View {
         if let account = chosen.keyAccount {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if hasKey && !keyDraft.replacing {
                     SetupStatus(on: true, onText: keyCheck == .done(.notVerified) ? tr("已保存，未验证", "Key saved, not verified") : tr("已存入钥匙串", "Key saved in Keychain"))
                     Button(tr("更换", "Replace")) { keyDraft.beginReplacement(); keyCheck = .idle }.buttonStyle(SetupTextButton(accent: true))
@@ -265,23 +250,30 @@ extension OnboardingView {
                         } else {
                             SecureField(tr("粘贴 \(state.usesArk ? "方舟" : chosen.name) API 密钥", "Paste your \(chosen.name) key"), text: $keyDraft.value)
                                 .modifier(SeedField()).font(.body)
+                                .disabled(keyCheck == .checking)
                                 .onSubmit(checkAndSaveKey)
                         }
                     }
                     .obControl(tr("\(chosen.name) API 密钥", "\(chosen.name) API key"), hint: tr("回车验证并存入钥匙串。","Return verifies the key and saves it in Keychain."))
-                    Button(keyCheck == .checking ? tr("验证中", "Checking") : tr("验证并保存", "Check and save"), action: checkAndSaveKey)
-                        .buttonStyle(SetupSecondaryButton())
-                        .disabled(!keyDraft.canSave || keyCheck == .checking)
-                        .obControl(tr("验证并保存密钥", "Check and save key"), hint: tr("发出不含截图的验证请求，通过后写入钥匙串。", "Checks with \(chosen.name) without a screenshot and saves to Keychain."))
+                    if keyDraft.canSave && keyCheck != .checking {
+                        Button(tr("验证并保存", "Check and save"), action: checkAndSaveKey)
+                            .buttonStyle(SetupPrimaryButton())
+                            .obControl(tr("验证并保存密钥", "Check and save key"), hint: tr("发出不含截图的验证请求，通过后写入钥匙串。", "Checks with \(chosen.name) without a screenshot and saves to Keychain."))
+                    } else {
+                        Button(keyCheck == .checking ? tr("验证中", "Checking") : tr("验证并保存", "Check and save"), action: checkAndSaveKey)
+                            .buttonStyle(SeedSecondaryButton())
+                            .disabled(!keyDraft.canSave || keyCheck == .checking)
+                            .obControl(tr("验证并保存密钥", "Check and save key"), hint: tr("发出不含截图的验证请求，通过后写入钥匙串。", "Checks with \(chosen.name) without a screenshot and saves to Keychain."))
+                    }
                 }
             }
             if case .done(let verdict) = keyCheck {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Label(verdict.message, systemImage: verdict.saves ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.callout).foregroundStyle(verdict.saves ? SetupTheme.ok : SetupTheme.ink)
+                        .font(.callout).foregroundStyle(verdict.saves ? P.success : P.danger)
                         .fixedSize(horizontal: false, vertical: true)
                         .obLabel(verdict.message)
-                    if (verdict == .unreachable || verdict == .refused) && keyDraft.canSave {
+                    if verdict == .unreachable && keyDraft.canSave {
                         Button(tr("不验证，直接保存", "Save without checking")) {
                             saveKey()
                             if hasKey { keyCheck = .done(.notVerified) }
@@ -293,17 +285,13 @@ extension OnboardingView {
             }
             if keyDraft.saveFailed {
                 Label(tr("未能写入钥匙串，请重试。", "Could not save to Keychain. Try again."), systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(SetupTheme.ink)
+                    .font(.callout).foregroundStyle(P.ink)
             }
             if state.usesArk {
-                HStack(spacing: 10) {
-                    ArkKeyHelp()
-                    Text(tr("使用北京地域的密钥，保存到本机钥匙串。", "Use a Beijing key. Saved in this Mac’s Keychain."))
-                        .font(T.callout).foregroundStyle(SetupTheme.ink2).fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Text(tr("密钥将保存在本机钥匙串。", "Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain."))
-                    .font(.callout).foregroundStyle(SetupTheme.ink2)
+                ArkKeyHelp()
+            } else if !SeedLanguage.chinese {
+                Text("Get one at \(chosen.keyHint).")
+                    .font(.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -321,7 +309,7 @@ extension OnboardingView {
 
     var localBaseURLRow: some View {
         HStack(spacing: 10) {
-            Text(tr("服务地址", "Base URL")).font(.system(.callout, weight: .semibold)).foregroundStyle(SetupTheme.ink2)
+            Text(tr("服务地址", "Base URL")).font(.system(.callout, weight: .semibold)).foregroundStyle(P.ink2)
             Group {
                 if isStatic {
                     SetupField(text: state.localModelBaseURL.isEmpty ? "http://127.0.0.1:11434/v1" : state.localModelBaseURL, mono: true)
@@ -340,8 +328,8 @@ extension OnboardingView {
     }
 
     var modelRow: some View {
-        HStack(spacing: 10) {
-            Text(tr("模型 ID", "Model")).font(.system(.callout, weight: .semibold)).foregroundStyle(SetupTheme.ink2)
+        HStack(spacing: 8) {
+            Text(tr("模型 ID", "Model")).font(.system(.callout, weight: .semibold)).foregroundStyle(P.ink2)
             Group {
                 if isStatic {
                     SetupField(text: state.model, mono: true)
